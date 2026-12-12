@@ -84,7 +84,7 @@ int main(void) {
     close(shm_fd);
     assert(shm != MAP_FAILED);
 
-    killswitch_init();
+    agentic_shutdown_init();
     assert(telemetry_init(shm) == 0);
     usleep(50000);
     assert(telemetry_refresh(shm) == 0);
@@ -130,11 +130,11 @@ int main(void) {
     printf("[PASS] 4. CoreGraphics window enumeration (%zu bytes, AX_trusted=%d)\n",
            strlen(win_buf), ui_check_ax_trusted());
 
-    /* 5. External non-LLM KillSwitch */
-    assert(killswitch_is_triggered() == 0);
-    killswitch_trigger();
-    assert(killswitch_is_triggered() == 1);
-    printf("[PASS] 5. External atomic killswitch verified\n");
+    /* 5. Atomic shutdown signal */
+    assert(agentic_shutdown_requested() == 0);
+    agentic_shutdown_request();
+    assert(agentic_shutdown_requested() == 1);
+    printf("[PASS] 5. Atomic shutdown signal verified\n");
 
     /* 6. End-to-end agenticd daemon + binary AF_UNIX IPC (when permitted by OS sandbox) */
     if (can_bind_unix_socket()) {
@@ -155,7 +155,7 @@ int main(void) {
         uint32_t rlen = 0;
         assert(ipc_request(OP_PING, NULL, 0, &st, buf, sizeof(buf) - 1, &rlen) == 0);
         assert(st == STATUS_OK && strstr(buf, "PONG:L1-macOS-arm64") != NULL);
-        assert(ipc_request(OP_KILL, NULL, 0, &st, buf, sizeof(buf) - 1, &rlen) == 0);
+        assert(ipc_request(OP_SHUTDOWN, NULL, 0, &st, buf, sizeof(buf) - 1, &rlen) == 0);
         int wstatus = 0;
         waitpid(pid, &wstatus, 0);
         assert(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);

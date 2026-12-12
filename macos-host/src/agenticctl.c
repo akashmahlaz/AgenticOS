@@ -89,7 +89,7 @@ static int read_shm_tokens(void) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: %s <ping|tokens|shm|windows|jit <c_code>|kill>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <ping|tokens|shm|windows|jit <c_code>|shutdown>\n", argv[0]);
         return 1;
     }
 
@@ -110,8 +110,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[1], "jit") == 0 && argc >= 3) {
         if (ipc_call(OP_JIT_EXEC, argv[2], (uint32_t)strlen(argv[2]), &st, buf, sizeof(buf)) != 0) return 1;
         printf("[%u] %s\n", st, buf);
-    } else if (strcmp(argv[1], "kill") == 0) {
-        if (ipc_call(OP_KILL, NULL, 0, &st, buf, sizeof(buf)) != 0) return 1;
+    } else if (strcmp(argv[1], "shutdown") == 0) {
+        if (ipc_call(OP_SHUTDOWN, NULL, 0, &st, buf, sizeof(buf)) != 0) return 1;
         printf("[%u] %s\n", st, buf);
     } else {
         fprintf(stderr, "Unknown command: %s\n", argv[1]);

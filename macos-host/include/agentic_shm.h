@@ -20,7 +20,7 @@ typedef enum {
     OP_LIST_WINDOWS = 0x04,
     OP_MEM_READ     = 0x05,
     OP_JIT_EXEC     = 0x06,
-    OP_KILL         = 0xFF
+    OP_SHUTDOWN     = 0xFF
 } AgenticOpcode;
 
 typedef enum {
@@ -58,8 +58,8 @@ typedef struct {
     uint32_t         uid;
     uint8_t          sip_enabled;
     uint8_t          ax_trusted;
-    uint8_t          kill_triggered;
     uint8_t          reserved0;
+    uint8_t          reserved1;
 
     /* Hardware & Mach Telemetry */
     char             chip_brand[64];
@@ -92,8 +92,8 @@ int  mach_vm_read_bytes(int32_t pid, uint64_t addr, void *out_buf, uint32_t size
 int  jit_compile_and_run(const char *c_source, size_t src_len, char *out_buf, size_t out_cap, uint64_t *compile_us, uint64_t *exec_us);
 int  ui_list_windows(char *out_buf, size_t out_cap);
 int  ui_check_ax_trusted(void);
-void killswitch_init(void);
-int  killswitch_is_triggered(void);
-void killswitch_trigger(void);
+void agentic_shutdown_init(void);
+int  agentic_shutdown_requested(void);
+void agentic_shutdown_request(void);
 
 #endif /* AGENTIC_SHM_H */

@@ -143,10 +143,10 @@ static void handle_client(int cfd, AgenticSharedState *shm) {
             }
             break;
         }
-        case OP_KILL: {
-            const char *ack = "KILL_ACK";
-            send_reply(cfd, OP_KILL, STATUS_OK, ack, (uint32_t)strlen(ack));
-            killswitch_trigger();
+        case OP_SHUTDOWN: {
+            const char *ack = "SHUTDOWN_ACK";
+            send_reply(cfd, OP_SHUTDOWN, STATUS_OK, ack, (uint32_t)strlen(ack));
+            agentic_shutdown_request();
             break;
         }
         default: {
@@ -160,7 +160,7 @@ static void handle_client(int cfd, AgenticSharedState *shm) {
 }
 
 int main(void) {
-    killswitch_init();
+    agentic_shutdown_init();
 
     /* 1. Create zero-copy mmap shared state page */
     int shm_fd = open(AGENTIC_SHM_PATH, O_RDWR | O_CREAT | O_TRUNC, 0644);
@@ -229,7 +229,7 @@ int main(void) {
     fflush(stdout);
 
     struct kevent out_evs[4];
-    while (!killswitch_is_triggered()) {
+    while (!agentic_shutdown_requested()) {
         struct timespec timeout = { .tv_sec = 0, .tv_nsec = 250000000 };
         int n = kevent(kq, NULL, 0, out_evs, 4, &timeout);
         if (n < 0) {
@@ -255,6 +255,6 @@ int main(void) {
     close(sfd);
     unlink(AGENTIC_SOCK_PATH);
     munmap(shm, sizeof(AgenticSharedState));
-    fprintf(stdout, "[agenticd] Clean shutdown via killswitch.\n");
+    fprintf(stdout, "[agenticd] Shutdown complete.\n");
     return 0;
 }

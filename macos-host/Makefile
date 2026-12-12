@@ -2,7 +2,7 @@ CC      := /usr/bin/clang
 CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -Iinclude
 LDFLAGS := -framework CoreFoundation -framework IOKit -framework CoreGraphics -framework ApplicationServices
 
-COMMON_SRC := src/mach_iokit_telemetry.c src/mach_vm_bridge.c src/jit_engine.c src/hid_ui_bridge.c src/killswitch.c
+COMMON_SRC := src/mach_iokit_telemetry.c src/mach_vm_bridge.c src/jit_engine.c src/hid_ui_bridge.c src/shutdown.c
 
 .PHONY: all clean test
 

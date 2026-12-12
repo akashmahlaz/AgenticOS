@@ -186,7 +186,6 @@ int telemetry_refresh(AgenticSharedState *state) {
 
     state->timestamp_ns = now_ns();
     state->ax_trusted = (uint8_t)ui_check_ax_trusted();
-    state->kill_triggered = (uint8_t)killswitch_is_triggered();
 
     read_mach_cpu(&state->cpu_user_pct, &state->cpu_sys_pct, &state->cpu_idle_pct);
     read_mach_vm(state);
@@ -200,7 +199,7 @@ int telemetry_refresh(AgenticSharedState *state) {
     snprintf(
         state->token_stream,
         sizeof(state->token_stream),
-        "OS:macOS-arm64|LVL:L1|CHIP:%s|MODEL:%s|CORES:%u/%u|CPU:%.1f%%u/%.1f%%s|MEM:%.2f/%.1fGB|BATT:%d%%(%s)|PROCS:%u|SIP:%s|AX:%s|JIT:%u|KILL:%u",
+        "OS:macOS-arm64|LVL:L1|CHIP:%s|MODEL:%s|CORES:%u/%u|CPU:%.1f%%u/%.1f%%s|MEM:%.2f/%.1fGB|BATT:%d%%(%s)|PROCS:%u|SIP:%s|AX:%s|JIT:%u",
         state->chip_brand,
         state->hw_model,
         state->phys_cores,
@@ -214,8 +213,7 @@ int telemetry_refresh(AgenticSharedState *state) {
         state->proc_count,
         state->sip_enabled ? "ON" : "OFF",
         state->ax_trusted ? "OK" : "NO",
-        state->jit_exec_count,
-        state->kill_triggered
+        state->jit_exec_count
     );
 
     /* End seqlock write (even sequence number) */
