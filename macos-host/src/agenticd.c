@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/mman.h>
+#include <signal.h>
 #include <sys/event.h>
 #include <sys/stat.h>
 
@@ -123,6 +124,134 @@ static void handle_client(int cfd, AgenticSharedState *shm) {
             }
             break;
         }
+        case OP_MEM_WRITE: {
+            if (!payload || req.payload_len <= sizeof(AgenticMemWriteReq)) {
+                const char *err = "bad_mem_write_req";
+                send_reply(cfd, OP_MEM_WRITE, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticMemWriteReq wreq;
+            memcpy(&wreq, payload, sizeof(wreq));
+            if (req.payload_len != sizeof(AgenticMemWriteReq) + wreq.size) {
+                const char *err = "mem_write_len_mismatch";
+                send_reply(cfd, OP_MEM_WRITE, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            char err[256] = {0};
+            int st = mach_vm_write_bytes(wreq.pid, wreq.address, payload + sizeof(AgenticMemWriteReq), wreq.size, err, sizeof(err));
+            if (st == STATUS_OK) {
+                const char *ok = "MEM_WRITE_OK";
+                send_reply(cfd, OP_MEM_WRITE, STATUS_OK, ok, (uint32_t)strlen(ok));
+            } else {
+                send_reply(cfd, OP_MEM_WRITE, (uint16_t)st, err, (uint32_t)strlen(err));
+            }
+            break;
+        }
+        case OP_MEM_REGIONS: {
+            if (req.payload_len != sizeof(AgenticMemRegionsReq) || !payload) {
+                const char *err = "bad_mem_regions_req";
+                send_reply(cfd, OP_MEM_REGIONS, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticMemRegionsReq rreq;
+            memcpy(&rreq, payload, sizeof(rreq));
+            char buf[16384];
+            int st = mach_vm_list_regions(rreq.pid, rreq.max_regions, buf, sizeof(buf));
+            send_reply(cfd, OP_MEM_REGIONS, (uint16_t)st, buf, (uint32_t)strlen(buf));
+            break;
+        }
+        case OP_AX_TREE: {
+            if (req.payload_len != sizeof(AgenticAxTreeReq) || !payload) {
+                const char *err = "bad_ax_tree_req";
+                send_reply(cfd, OP_AX_TREE, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticAxTreeReq areq;
+            memcpy(&areq, payload, sizeof(areq));
+            char buf[16384];
+            int st = ui_dump_ax_tree(areq.pid, areq.max_depth, buf, sizeof(buf));
+            send_reply(cfd, OP_AX_TREE, (uint16_t)st, buf, (uint32_t)strlen(buf));
+            break;
+        }
+        case OP_AX_PRESS: {
+            if (req.payload_len != sizeof(AgenticAxPressReq) || !payload) {
+                const char *err = "bad_ax_press_req";
+                send_reply(cfd, OP_AX_PRESS, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticAxPressReq preq;
+            memcpy(&preq, payload, sizeof(preq));
+            preq.target[sizeof(preq.target) - 1] = '\0';
+            char buf[512];
+            int st = ui_ax_press(preq.pid, preq.target, buf, sizeof(buf));
+            send_reply(cfd, OP_AX_PRESS, (uint16_t)st, buf, (uint32_t)strlen(buf));
+            break;
+        }
+        case OP_AX_SET_VAL: {
+            if (req.payload_len != sizeof(AgenticAxSetValReq) || !payload) {
+                const char *err = "bad_ax_set_val_req";
+                send_reply(cfd, OP_AX_SET_VAL, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticAxSetValReq sreq;
+            memcpy(&sreq, payload, sizeof(sreq));
+            sreq.target[sizeof(sreq.target) - 1] = '\0';
+            sreq.value[sizeof(sreq.value) - 1] = '\0';
+            char buf[512];
+            int st = ui_ax_set_value(sreq.pid, sreq.target, sreq.value, buf, sizeof(buf));
+            send_reply(cfd, OP_AX_SET_VAL, (uint16_t)st, buf, (uint32_t)strlen(buf));
+            break;
+        }
+        case OP_HID_MOUSE: {
+            if (req.payload_len != sizeof(AgenticHidMouseReq) || !payload) {
+                const char *err = "bad_hid_mouse_req";
+                send_reply(cfd, OP_HID_MOUSE, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticHidMouseReq hreq;
+            memcpy(&hreq, payload, sizeof(hreq));
+            char err[256] = {0};
+            int st = hid_mouse_actuate(hreq.action, hreq.x, hreq.y, 0, err, sizeof(err));
+            if (st == STATUS_OK) {
+                const char *ok = "HID_MOUSE_OK";
+                send_reply(cfd, OP_HID_MOUSE, STATUS_OK, ok, (uint32_t)strlen(ok));
+            } else {
+                send_reply(cfd, OP_HID_MOUSE, (uint16_t)st, err, (uint32_t)strlen(err));
+            }
+            break;
+        }
+        case OP_HID_KEY: {
+            if (!payload || req.payload_len < sizeof(AgenticHidKeyReq)) {
+                const char *err = "bad_hid_key_req";
+                send_reply(cfd, OP_HID_KEY, STATUS_ERR_BAD_REQ, err, (uint32_t)strlen(err));
+                break;
+            }
+            AgenticHidKeyReq kreq;
+            memcpy(&kreq, payload, sizeof(kreq));
+            const char *txt = (kreq.text_len > 0 && req.payload_len >= sizeof(AgenticHidKeyReq) + kreq.text_len)
+                              ? (const char *)(payload + sizeof(AgenticHidKeyReq))
+                              : NULL;
+            char err[256] = {0};
+            int st = hid_key_actuate(kreq.keycode, kreq.flags, txt, kreq.text_len, 0, err, sizeof(err));
+            if (st == STATUS_OK) {
+                const char *ok = "HID_KEY_OK";
+                send_reply(cfd, OP_HID_KEY, STATUS_OK, ok, (uint32_t)strlen(ok));
+            } else {
+                send_reply(cfd, OP_HID_KEY, (uint16_t)st, err, (uint32_t)strlen(err));
+            }
+            break;
+        }
+        case OP_DISPLAY_SURFACE: {
+            AgenticSurfaceInfo sinfo;
+            char err[256] = {0};
+            int st = iosurface_init_shared_frame(&sinfo, err, sizeof(err));
+            if (st == STATUS_OK) {
+                send_reply(cfd, OP_DISPLAY_SURFACE, STATUS_OK, &sinfo, (uint32_t)sizeof(sinfo));
+            } else {
+                send_reply(cfd, OP_DISPLAY_SURFACE, (uint16_t)st, err, (uint32_t)strlen(err));
+            }
+            break;
+        }
         case OP_JIT_EXEC: {
             if (!payload || req.payload_len == 0) {
                 const char *err = "empty_jit_source";
@@ -143,9 +272,9 @@ static void handle_client(int cfd, AgenticSharedState *shm) {
             }
             break;
         }
-        case OP_SHUTDOWN: {
+        case OP_KILL: {
             const char *ack = "SHUTDOWN_ACK";
-            send_reply(cfd, OP_SHUTDOWN, STATUS_OK, ack, (uint32_t)strlen(ack));
+            send_reply(cfd, OP_KILL, STATUS_OK, ack, (uint32_t)strlen(ack));
             agentic_shutdown_request();
             break;
         }
@@ -160,6 +289,7 @@ static void handle_client(int cfd, AgenticSharedState *shm) {
 }
 
 int main(void) {
+    signal(SIGPIPE, SIG_IGN);
     agentic_shutdown_init();
 
     /* 1. Create zero-copy mmap shared state page */
@@ -216,7 +346,7 @@ int main(void) {
 
     struct kevent evs[2];
     EV_SET(&evs[0], sfd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    EV_SET(&evs[1], 1, EVFILT_TIMER, EV_ADD | EV_ENABLE, 0, 250, NULL); /* 250ms */
+    EV_SET(&evs[1], 1, EVFILT_TIMER, EV_ADD | EV_ENABLE, 0, 250, NULL);
     if (kevent(kq, evs, 2, NULL, 0, NULL) < 0) {
         perror("kevent register");
         close(kq);
@@ -251,10 +381,11 @@ int main(void) {
     }
 
     telemetry_refresh(shm);
+    iosurface_cleanup();
     close(kq);
     close(sfd);
     unlink(AGENTIC_SOCK_PATH);
     munmap(shm, sizeof(AgenticSharedState));
-    fprintf(stdout, "[agenticd] Shutdown complete.\n");
+    fprintf(stdout, "[agenticd] Clean shutdown.\n");
     return 0;
 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>AgenticHUD</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.agenticos.hud</string>
+    <key>CFBundleName</key>
+    <string>AgenticOS</string>
+    <key>CFBundleVersion</key>
+    <string>0.3.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.3.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>AgenticOS listens to your voice commands locally to control your Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>AgenticOS transcribes your voice commands on-device to execute native actions.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>AgenticOS uses ScreenCaptureKit zero-copy IOSurface frames to see apps without accessibility trees.</string>
+</dict>
+</plist>
