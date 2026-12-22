@@ -1,6 +1,6 @@
 # AgenticOS / GPHC — Master Progress & TODO Tracker
 
-*Last updated: 2026-12-13*
+*Last updated: 2026-12-22*
 
 ## Track 1 — macOS Apple Silicon (`macos-host/`, Level 1: Privileged Userland)
 *Strategy: Stay at L1 on daily M1 Mac (zero kernel panic / brick risk). Standard Mode works with **SIP ON**; Deep Research Mode (`mach_vm` foreign-PID RAM) is opt-in with **SIP OFF + `sudo`**.*
@@ -43,6 +43,9 @@
 ---
 
 ## Track 3 — Linux Cloud VPS (`linux-vps/`, Linux `7.4-rc6` Beta, Level 1–3 Full Ring-0)
+- [x] **L1 engine v0.1 (`linux-vps/agenticd/`):** Rust daemon run by systemd as root; takes a task, works on a repo with `bash`/`read_file`/`write_file`, records every step in an ordered event log; zero system prompt; provider-agnostic (OpenAI- and Anthropic-format endpoints, any custom URL) managed from the built-in web panel or `agenticctl`; keys kept in the 0600 state folder.
+- [ ] Run one real client task end to end on the VM with a real provider.
+- [ ] D-Bus control of system services and settings.
 - [ ] Create `linux-vps/` pure C11 daemon using raw `io_uring` + `process_vm_readv/writev` + `/dev/uinput`.
 - [ ] Add eBPF (`BPF_PROG_TYPE_LSM` + `kprobes` + `XDP`) live kernel telemetry & syscall/packet hooks.
 - [ ] Add Linux `7.4-rc6` LKM (`gphc_kmod.c` exposing `/dev/gphc0` + `mmap` page) and Cloud OS build script.

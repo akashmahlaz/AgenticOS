@@ -1,0 +1,22 @@
+[Unit]
+Description=AgenticOS Linux engine (agenticd)
+Documentation=https://github.com/akashmahlaz/AgenticOS/tree/main/linux-vps/agenticd
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=root
+Environment=HOME=/root
+Environment=AGENTICD_LISTEN=127.0.0.1:7700
+Environment=AGENTICD_STATE=/var/lib/agenticos
+ExecStart=/usr/local/bin/agenticd
+StateDirectory=agenticos
+StateDirectoryMode=0700
+Restart=always
+RestartSec=2
+KillMode=control-group
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

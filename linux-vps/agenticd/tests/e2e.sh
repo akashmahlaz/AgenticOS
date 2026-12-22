@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# End-to-end test with the scripted mock provider (no real key needed).
+# Usage: ./tests/e2e.sh   (from linux-vps/agenticd, after cargo build)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BIN=${BIN:-target/debug}
+WORK=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$WORK"' EXIT
+
+export AGENTICD_STATE="$WORK/state" AGENTICD_LISTEN=127.0.0.1:7712 AGENTICD_URL=http://127.0.0.1:7712
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+python3 -I tests/mock_provider.py 8798 "$WORK/requests.jsonl" &
+"$BIN/agenticd" >"$WORK/daemon.log" 2>&1 &
+sleep 1.5
+
+export MOCKKEY=sk-test
+"$BIN/agenticctl" provider set oa --kind openai --base-url http://127.0.0.1:8798/v1 --key-env MOCKKEY --model m1
+"$BIN/agenticctl" provider set an --kind anthropic --base-url http://127.0.0.1:8798/v1 --key-env MOCKKEY --model m2
+
+git init -q "$WORK/repo" && git -C "$WORK/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+"$BIN/agenticctl" task run "openai format test" --repo "$WORK/repo" --provider oa | tail -1 | grep -q "done: Done"
+rm -f "$WORK/repo/AGENTICOS_TEST.md"
+"$BIN/agenticctl" task run "anthropic format test" --repo "$WORK/repo" --provider an | tail -1 | grep -q "done: Done"
+
+python3 -I - "$WORK/requests.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 8, len(rows)
+for r in rows:
+    b = r["body"]
+    assert "system" not in b, "a system prompt was sent"
+    assert not [m for m in b["messages"] if m.get("role") in ("system", "developer")], "a system message was sent"
+print("ok: 8 requests, both formats, no system prompt")
+PY
+if grep -q sk-test <(curl -s -H "Authorization: Bearer $("$BIN/agenticctl" token)" "$AGENTICD_URL/api/providers"); then
+  echo "FAIL: key visible in API"; exit 1
+fi
+echo "ok: keys never leave the state directory through the API"
+echo "PASS"
