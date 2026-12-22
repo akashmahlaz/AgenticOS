@@ -12,10 +12,12 @@ check exactly what agenticd sent (for example, that no system prompt was added).
 """
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8799
 LOG = sys.argv[2] if len(sys.argv) > 2 else "/tmp/mock_requests.jsonl"
+DELAY = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0  # seconds per reply, to watch the live feed
 
 SCRIPT = [
     ("bash", {"command": "ls && git log --oneline -1"}),
@@ -39,6 +41,7 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_POST(self):
+        time.sleep(DELAY)
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         with open(LOG, "a") as f:
             f.write(json.dumps({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}) + "\n")
@@ -48,7 +51,7 @@ class H(BaseHTTPRequestHandler):
             done = sum(1 for m in body["messages"] if m.get("role") == "tool")
             if done < len(script):
                 name, args = script[done]
-                msg = {"role": "assistant", "content": None, "tool_calls": [
+                msg = {"role": "assistant", "content": None, "reasoning_content": f"Thinking about step {done + 1}: {name} is the right tool.", "tool_calls": [
                     {"id": f"call_{done}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
                 return self.send({"choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls"}]})
             return self.send({"choices": [{"index": 0, "message": {"role": "assistant", "content": FINAL}, "finish_reason": "stop"}]})
@@ -57,6 +60,7 @@ class H(BaseHTTPRequestHandler):
             if done < len(script):
                 name, args = script[done]
                 return self.send({"content": [
+                    {"type": "thinking", "thinking": f"Thinking about step {done + 1}: {name} is the right tool.", "signature": "mock"},
                     {"type": "text", "text": f"Step {done + 1}: using {name}."},
                     {"type": "tool_use", "id": f"toolu_{done}", "name": name, "input": args}],
                     "stop_reason": "tool_use"})

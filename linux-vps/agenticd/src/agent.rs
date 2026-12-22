@@ -107,7 +107,13 @@ async fn run_inner(
                 h,
                 task_id,
                 "model.response",
-                json!({"step": step, "text": turn.text, "tool_calls": turn.calls, "stop": turn.stop}),
+                json!({
+                    "step": step,
+                    "thinking": turn.thinking,
+                    "text": turn.text,
+                    "tool_calls": turn.calls,
+                    "stop": turn.stop,
+                }),
             )
             .await;
         if !turn.text.is_empty() {

@@ -70,6 +70,49 @@ ssh -L 7700:127.0.0.1:7700 root@YOUR_SERVER
 
 Then open <http://localhost:7700> and paste the token from `sudo agenticctl token`.
 
+The panel is one small HTML file built into the binary (no build step, no
+framework). The left side lists tasks. The right side shows the open task as a feed,
+in the order things happened:
+
+1. Your prompt, and whether a system prompt was used (none by default).
+2. For each model step: its **thinking** (folded, when the provider returns it), what
+   it said, then a card for each tool call with the command, ✓ or ✗, how long it took,
+   and the output.
+3. A live "Thinking" or "Running …" line while it works, and a Finished card at the end.
+
+**New task** and **Providers** open as small windows. Steps arrive live over
+Server-Sent Events, so a page opened midway replays the history first, then follows.
+
+### Showing the model's thinking
+
+The engine shows whatever reasoning the provider sends back, and passes it back to
+the model unchanged:
+
+- **Anthropic format:** thinking blocks. Recent Claude models leave the text empty
+  unless you ask for a summary, so the Anthropic preset fills Extra body fields with
+  `{"thinking": {"type": "adaptive", "display": "summarized"}}`. You can remove it.
+- **OpenAI format:** `reasoning_content` (DeepSeek, vLLM and others) or `reasoning`.
+  Hosts that need a setting to turn reasoning on take it in Extra body fields.
+
+## Add a provider
+
+**From the panel:** Providers → pick a starting point (OpenAI, Anthropic, Ollama, or a
+custom OpenAI- or Anthropic-format endpoint) → give it a name → paste the key and a
+default model → Save. It's ready for the next task at once.
+
+**From the CLI:** see below. Either way, a provider is only these fields:
+
+| Field | What it's for |
+|---|---|
+| name | How you pick it, for example `deepseek` |
+| format | `openai` or `anthropic` |
+| base URL | The endpoint without `/chat/completions` or `/messages` |
+| key | Optional (local models need none) |
+| default model | Used when a task names no model |
+| extra headers | Anything the host needs, for example an org id |
+| extra body fields | Merged into every request: token limits, effort, reasoning switches |
+| system prompt | Optional. Empty means nothing is sent |
+
 ## CLI
 
 ```bash

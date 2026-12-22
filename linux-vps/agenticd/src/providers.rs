@@ -110,6 +110,8 @@ pub struct ToolResult {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Turn {
+    /// Reasoning text the provider chose to return (may be empty). Shown, never edited.
+    pub thinking: String,
     pub text: String,
     pub calls: Vec<ToolCall>,
     pub stop: String,
@@ -228,6 +230,12 @@ impl Conversation {
             .unwrap_or("")
             .to_string();
         let text = message.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+        // DeepSeek, vLLM and others return `reasoning_content`; some hosts use `reasoning`.
+        let thinking = ["reasoning_content", "reasoning"]
+            .iter()
+            .find_map(|k| message.get(*k).and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
 
         let mut calls = Vec::new();
         if let Some(tc) = message.get("tool_calls").and_then(Value::as_array) {
@@ -242,9 +250,10 @@ impl Conversation {
                 calls.push(ToolCall { id, name, input, input_error });
             }
         }
-        // Append the assistant message exactly as returned.
+        // Append the assistant message exactly as returned (reasoning included,
+        // which hosts such as DeepSeek require back on tool-call turns).
         self.messages.push(message);
-        Ok(Turn { text, calls, stop })
+        Ok(Turn { thinking, text, calls, stop })
     }
 
     async fn step_anthropic(&mut self, http: &reqwest::Client, tools: &[ToolSpec]) -> Result<Turn> {
@@ -278,9 +287,19 @@ impl Conversation {
         let stop = resp.get("stop_reason").and_then(Value::as_str).unwrap_or("").to_string();
 
         let mut text = String::new();
+        let mut thinking = String::new();
         let mut calls = Vec::new();
         for block in content.as_array().into_iter().flatten() {
             match block.get("type").and_then(Value::as_str) {
+                Some("thinking") => {
+                    let t = block.get("thinking").and_then(Value::as_str).unwrap_or("");
+                    if !t.is_empty() {
+                        if !thinking.is_empty() {
+                            thinking.push('\n');
+                        }
+                        thinking.push_str(t);
+                    }
+                }
                 Some("text") => {
                     if !text.is_empty() {
                         text.push('\n');
@@ -302,7 +321,7 @@ impl Conversation {
         }
         // Append the content blocks unchanged (thinking blocks included).
         self.messages.push(json!({"role": "assistant", "content": content}));
-        Ok(Turn { text, calls, stop })
+        Ok(Turn { thinking, text, calls, stop })
     }
 
     async fn post(

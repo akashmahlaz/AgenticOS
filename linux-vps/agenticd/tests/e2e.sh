@@ -31,7 +31,20 @@ for r in rows:
     assert "system" not in b, "a system prompt was sent"
     assert not [m for m in b["messages"] if m.get("role") in ("system", "developer")], "a system message was sent"
 print("ok: 8 requests, both formats, no system prompt")
+oa = [r["body"] for r in rows if r["path"].endswith("/chat/completions")][-1]
+assert any("reasoning_content" in m for m in oa["messages"] if m.get("role") == "assistant"), "reasoning was not passed back"
+an = [r["body"] for r in rows if r["path"].endswith("/messages")][-1]
+assert any(b.get("type") == "thinking" for m in an["messages"] if m["role"] == "assistant" for b in m["content"]), "thinking blocks were not passed back"
+print("ok: reasoning and thinking blocks go back to the model unchanged")
 PY
+TOKEN=$("$BIN/agenticctl" token)
+LAST=$(curl -s -H "Authorization: Bearer $TOKEN" "$AGENTICD_URL/api/tasks" | python3 -I -c "import json,sys; print(json.load(sys.stdin)[0]['id'])")
+curl -s -H "Authorization: Bearer $TOKEN" "$AGENTICD_URL/api/tasks/$LAST/events" | python3 -I -c "
+import json, sys
+ev = json.load(sys.stdin)
+assert [e['seq'] for e in ev] == list(range(1, len(ev) + 1)), 'events out of order'
+assert any(e['kind'] == 'model.response' and e['data'].get('thinking') for e in ev), 'no thinking in events'
+print('ok: events are in order and carry the model thinking')"
 if grep -q sk-test <(curl -s -H "Authorization: Bearer $("$BIN/agenticctl" token)" "$AGENTICD_URL/api/providers"); then
   echo "FAIL: key visible in API"; exit 1
 fi
