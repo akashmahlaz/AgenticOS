@@ -13,8 +13,10 @@
 
 pub mod agent;
 pub mod events;
+pub mod proctrace;
 pub mod providers;
 pub mod store;
+pub mod sysstate;
 pub mod tools;
 pub mod web;
 

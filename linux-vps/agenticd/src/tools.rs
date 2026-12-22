@@ -2,7 +2,9 @@
 //! in the task's working directory. Descriptions are kept to one plain line each:
 //! they are the only text AgenticOS itself sends to the model.
 
+use crate::proctrace::{Owner, Tracer};
 use crate::providers::ToolSpec;
+use crate::sysstate;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -26,6 +28,11 @@ pub fn specs() -> Vec<ToolSpec> {
                 },
                 "required": ["command"]
             }),
+        },
+        ToolSpec {
+            name: "system_state",
+            description: "Live state of this Linux server: CPU, memory, swap, disk, network, load, kernel and the busiest processes.",
+            schema: json!({"type": "object", "properties": {}}),
         },
         ToolSpec {
             name: "read_file",
@@ -78,14 +85,27 @@ pub fn cap(s: &str) -> String {
     format!("{head}\n…[{} characters cut]…\n{tail}", n - OUTPUT_CAP)
 }
 
-pub async fn run(
-    name: &str,
-    input: &Value,
-    cwd: &Path,
-    task_id: &str,
-    mut cancel: watch::Receiver<bool>,
-) -> ToolOutcome {
+/// What a tool call runs with.
+pub struct Ctx<'a> {
+    pub cwd: &'a Path,
+    pub task_id: &'a str,
+    pub call_id: &'a str,
+    pub cancel: watch::Receiver<bool>,
+    pub tracer: &'a Tracer,
+    pub sys: &'a sysstate::Shared,
+}
+
+pub async fn run(name: &str, input: &Value, ctx: Ctx<'_>) -> ToolOutcome {
+    let Ctx { cwd, task_id, call_id, mut cancel, tracer, sys } = ctx;
     match name {
+        "system_state" => {
+            let snap = sys.read().await.clone();
+            ToolOutcome {
+                output: serde_json::to_string_pretty(&snap).unwrap_or_default(),
+                is_error: false,
+                meta: json!({}),
+            }
+        }
         "bash" => {
             let Some(cmd) = input.get("command").and_then(Value::as_str) else {
                 return err("missing \"command\"");
@@ -95,7 +115,8 @@ pub async fn run(
                 .and_then(Value::as_u64)
                 .unwrap_or(DEFAULT_TIMEOUT_SECS)
                 .clamp(1, 24 * 3600);
-            run_bash(cmd, cwd, task_id, Duration::from_secs(timeout), &mut cancel).await
+            let owner = Owner { task_id: task_id.to_string(), call_id: call_id.to_string() };
+            run_bash(cmd, cwd, Duration::from_secs(timeout), &mut cancel, tracer, owner).await
         }
         "read_file" => {
             let Some(p) = input.get("path").and_then(Value::as_str) else {
@@ -139,17 +160,19 @@ pub async fn run(
 async fn run_bash(
     cmd: &str,
     cwd: &Path,
-    task_id: &str,
     timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
+    tracer: &Tracer,
+    owner: Owner,
 ) -> ToolOutcome {
+    let task_id = owner.task_id.clone();
     let started = Instant::now();
     let mut command = Command::new("bash");
     command
         .arg("-lc")
         .arg(cmd)
         .current_dir(cwd)
-        .env("AGENTICOS_TASK_ID", task_id)
+        .env("AGENTICOS_TASK_ID", &task_id)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -161,6 +184,9 @@ async fn run_bash(
         Err(e) => return err(format!("could not start bash: {e}")),
     };
     let pgid = child.id();
+    if let Some(p) = pgid {
+        tracer.register(p as i32, owner);
+    }
 
     let stopped = tokio::select! {
         out = child.wait_with_output() => Ok(out),
@@ -168,6 +194,11 @@ async fn run_bash(
         _ = cancel.wait_for(|c| *c) => Err("cancelled"),
     };
     let duration_ms = started.elapsed().as_millis() as u64;
+    // Let the kernel's last exit events for this group arrive before the call is closed.
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    if let Some(p) = pgid {
+        tracer.unregister(p as i32);
+    }
 
     match stopped {
         Ok(Ok(out)) => {

@@ -1,6 +1,8 @@
 //! `agenticd`: the AgenticOS Linux engine daemon.
 
-use agenticd::{store::Store, web};
+use agenticd::{agent::Engine, proctrace, store::Store, sysstate, web};
+use serde_json::json;
+use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::time::Duration;
@@ -26,7 +28,32 @@ async fn main() -> Result<()> {
         .user_agent(concat!("agenticd/", env!("CARGO_PKG_VERSION")))
         .build()?;
 
-    let app = web::router(web::AppState { store: store.clone(), http });
+    let (tracer, mut traced, trace_note) = proctrace::Tracer::start();
+    if let Some(n) = &trace_note {
+        eprintln!("kernel process trace is off: {n}");
+    }
+    let sys = sysstate::start();
+    let eng = Arc::new(Engine { store: store.clone(), http, tracer, sys });
+
+    // Forward the kernel's process events into each task's ordered log.
+    let fwd = store.clone();
+    tokio::spawn(async move {
+        while let Some(t) = traced.recv().await {
+            if let Some(h) = fwd.handle(&t.owner.task_id).await {
+                let kind = match t.event {
+                    proctrace::ProcEvent::Exec { .. } => "proc.exec",
+                    proctrace::ProcEvent::Exit { .. } => "proc.exit",
+                };
+                let mut data = serde_json::to_value(&t.event).unwrap_or(json!({}));
+                if let Some(m) = data.as_object_mut() {
+                    m.insert("call_id".into(), json!(t.owner.call_id));
+                }
+                fwd.emit(&h, &t.owner.task_id, kind, data).await;
+            }
+        }
+    });
+
+    let app = web::router(web::AppState { store: store.clone(), eng, trace_note });
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .with_context(|| format!("bind {}", args.listen))?;

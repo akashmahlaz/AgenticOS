@@ -53,8 +53,8 @@ class H(BaseHTTPRequestHandler):
                 name, args = script[done]
                 msg = {"role": "assistant", "content": None, "reasoning_content": f"Thinking about step {done + 1}: {name} is the right tool.", "tool_calls": [
                     {"id": f"call_{done}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
-                return self.send({"choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls"}]})
-            return self.send({"choices": [{"index": 0, "message": {"role": "assistant", "content": FINAL}, "finish_reason": "stop"}]})
+                return self.send({"choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 120 * (done + 1), "completion_tokens": 30}})
+            return self.send({"choices": [{"index": 0, "message": {"role": "assistant", "content": FINAL}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 500, "completion_tokens": 25}})
         if self.path.endswith("/messages"):
             done = sum(1 for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], list))
             if done < len(script):
@@ -63,8 +63,8 @@ class H(BaseHTTPRequestHandler):
                     {"type": "thinking", "thinking": f"Thinking about step {done + 1}: {name} is the right tool.", "signature": "mock"},
                     {"type": "text", "text": f"Step {done + 1}: using {name}."},
                     {"type": "tool_use", "id": f"toolu_{done}", "name": name, "input": args}],
-                    "stop_reason": "tool_use"})
-            return self.send({"content": [{"type": "text", "text": FINAL}], "stop_reason": "end_turn"})
+                    "stop_reason": "tool_use", "usage": {"input_tokens": 120 * (done + 1), "output_tokens": 30}})
+            return self.send({"content": [{"type": "text", "text": FINAL}], "stop_reason": "end_turn", "usage": {"input_tokens": 500, "output_tokens": 25}})
         self.send({"error": "not found"}, 404)
 
 

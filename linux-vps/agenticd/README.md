@@ -1,15 +1,29 @@
-# agenticd — AgenticOS Linux engine (v0.1)
+# agenticd — AgenticOS Linux engine (v0.2)
 
 A root-level Rust daemon, run by systemd, that takes a task, lets a model work on a
-repository, and records every step in order. This is Level 1 from
-[`../LEVELS.md`](../LEVELS.md): root userland plus systemd. D-Bus, eBPF and a custom
-kernel come later, on top of this.
+repository, and records every step in order. Levels from [`../LEVELS.md`](../LEVELS.md):
+
+| Level | What agenticd uses | Status |
+|---|---|---|
+| L1 root userland | runs as root under systemd; tools run as root | done |
+| L1 `/proc` + `/sys` | live CPU, memory, disk, network, load, busiest processes | done |
+| L2 netlink | kernel process connector: every program a task starts, with its exit code | done |
+| L2 D-Bus | systemd control (units, journal) | next |
+| L3 eBPF | file opens and network connections per task, args captured in the kernel | after D-Bus |
+| L4/L5 | kernel module, custom kernel | later, on a test VM |
 
 ## What it does
 
 - **Tasks:** you give a prompt and a repository (git URL, or a folder on the server).
-  The model works with three tools: `bash`, `read_file` and `write_file`, as root, in
-  the task's folder, until it stops asking for tools.
+  The model works with four tools: `bash`, `read_file`, `write_file` and
+  `system_state`, as root, in the task's folder, until it stops asking for tools.
+- **Kernel process trace:** agenticd listens to the kernel's process connector
+  (`NETLINK_CONNECTOR`, `CN_IDX_PROC`). Each `bash` call runs in its own process group,
+  so every program it starts (pid, command line, working folder, exit code, run time)
+  is recorded under that call, including things the command never printed.
+- **Full transparency:** for each model step the log keeps the thinking the provider
+  returned, token usage, the request body as sent (only the messages new since the
+  step before; keys and header values are never stored) and the raw reply.
 - **Every step in order:** each task has an append-only log
   (`/var/lib/agenticos/tasks/<id>.events.jsonl`): task started, folder ready, each
   model request and reply, each tool call and its output, finish. The web panel and
@@ -70,18 +84,20 @@ ssh -L 7700:127.0.0.1:7700 root@YOUR_SERVER
 
 Then open <http://localhost:7700> and paste the token from `sudo agenticctl token`.
 
-The panel is one small HTML file built into the binary (no build step, no
-framework). The left side lists tasks. The right side shows the open task as a feed,
-in the order things happened:
+The dashboard is built with React and shadcn/ui and compiled into the binary, so the
+server needs nothing extra. It has three columns:
 
-1. Your prompt, and whether a system prompt was used (none by default).
-2. For each model step: its **thinking** (folded, when the provider returns it), what
-   it said, then a card for each tool call with the command, ✓ or ✗, how long it took,
-   and the output.
-3. A live "Thinking" or "Running …" line while it works, and a Finished card at the end.
+- **Tasks** on the left, with status and age.
+- **The timeline** in the middle, in the order things happened: your prompt, whether a
+  system prompt was used (none by default), then each step with the model's thinking
+  (folded), what it said, token counts and time, and a card per tool call. A tool card
+  has tabs for the output, the **kernel processes** it started (pid, command, exit code,
+  time) and the exact input. **Raw** on each step shows the request and the reply.
+- **The server** on the right: CPU, memory, disk, network, load, busiest processes and
+  whether the kernel trace is on.
 
-**New task** and **Providers** open as small windows. Steps arrive live over
-Server-Sent Events, so a page opened midway replays the history first, then follows.
+Steps arrive live over Server-Sent Events, so a page opened midway replays the history
+first, then follows.
 
 ### Showing the model's thinking
 
@@ -162,9 +178,24 @@ All routes except `/`, `/api/health` and `/api/login` need `Authorization: Beare
 | GET | `/api/tasks/{id}` | One task |
 | GET | `/api/tasks/{id}/events?after=N` | Steps after `N`, as JSON |
 | GET | `/api/tasks/{id}/stream` | Live steps (Server-Sent Events, history first) |
+| GET | `/api/system` | Live server state and whether the kernel trace is on |
 | POST | `/api/tasks/{id}/cancel` | Stop a running task (kills its whole process group) |
 
 This API is what the Android app, a full dashboard and Silicon can build on later.
+
+## Change the dashboard
+
+The built files in `web/dist` are committed, so a server build needs no Node. To change
+the dashboard:
+
+```bash
+cd dashboard
+npm install
+npm run dev     # live reload, proxies /api to 127.0.0.1:7700
+npm run build   # writes ../web/dist, then rebuild agenticd
+```
+
+Components are the official shadcn/ui ones (`dashboard/src/components/ui`).
 
 ## Test
 
@@ -175,7 +206,9 @@ cargo build
 
 `tests/e2e.sh` runs the daemon against `tests/mock_provider.py`, a scripted stand-in
 for both formats, and checks that tasks finish, that no system prompt is ever sent,
-and that keys never come back through the API.
+that thinking, usage and the raw request and reply are recorded, that the kernel
+reported each command's processes, that keys never come back through the API, and
+(when `dashboard/node_modules` exists) that the dashboard renders the timeline.
 
 ## Files
 
@@ -184,10 +217,13 @@ src/main.rs           daemon entry (listen address, state folder)
 src/web.rs            HTTP API, auth, live stream, panel
 src/agent.rs          task loop
 src/providers.rs      OpenAI and Anthropic formats
-src/tools.rs          bash, read_file, write_file
+src/tools.rs          bash, read_file, write_file, system_state
+src/proctrace.rs      kernel process connector (netlink)
+src/sysstate.rs       /proc and /sys sampler
 src/store.rs          state folder, task records, ordered event log
 src/bin/agenticctl.rs CLI
-web/index.html        built-in web panel
+dashboard/            React + shadcn/ui source
+web/dist/             built dashboard, embedded in the binary
 packaging/agenticd.service
 scripts/install.sh, scripts/uninstall.sh
 ```
