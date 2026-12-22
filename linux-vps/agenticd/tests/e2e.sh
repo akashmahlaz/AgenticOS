@@ -64,7 +64,7 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' -c "$WORK/cookies" -H 'content-typ
 grep -q 'e2e-password-123' "$AGENTICD_STATE/users.json" && { echo "FAIL: password stored in plain text"; exit 1; }
 echo "ok: username and password sign-in works, and only an Argon2id hash is stored"
 if [[ -d dashboard/node_modules ]]; then
-  ( cd dashboard && AGENTICD_TOKEN="$TOKEN" npx vitest run >/dev/null )
+  ( cd dashboard && AGENTICD_TOKEN="$TOKEN" npx vitest run tests/live.test.tsx >/dev/null )
   echo "ok: dashboard renders the timeline from a live daemon"
 fi
 echo "PASS"

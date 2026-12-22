@@ -1,6 +1,6 @@
 [package]
 name = "agenticd"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "AgenticOS Linux engine: root-level agent daemon with a provider-agnostic model layer"
 license = "UNLICENSED"
@@ -46,6 +46,11 @@ regex = "1"
 similar = "3"
 thiserror = "2"
 futures = "0.3"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
+hmac = "0.13"
+sha2 = "0.11"
+hex = "0.4"
+subtle = "2"
 
 [profile.release]
 lto = true

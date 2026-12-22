@@ -35,6 +35,7 @@ pub struct AppState {
     pub eng: Arc<agent::Engine>,
     /// Why the kernel process trace is off, when it is.
     pub trace_note: Option<String>,
+    pub gh: Arc<crate::github::GitHub>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -51,6 +52,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/users", get(list_users))
         .route("/api/users/{name}", put(put_user).delete(delete_user))
+        .route("/api/github", get(gh_view).delete(gh_disconnect))
+        .route("/api/github/manifest", post(gh_manifest))
+        .route("/api/github/settings", put(gh_settings))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Router::new()
@@ -58,6 +62,12 @@ pub fn router(state: AppState) -> Router {
         .route("/assets/{*path}", get(|Path(p): Path<String>| async move { asset(&format!("assets/{p}")) }))
         .route("/api/health", get(health))
         .route("/api/login", post(login))
+        // GitHub sends the browser and its deliveries here without the session
+        // cookie: the callback is checked by its one-time state, the setup id
+        // against the app, and each delivery by its HMAC signature.
+        .route("/api/github/callback", get(gh_callback))
+        .route("/api/github/setup", get(gh_setup))
+        .route("/api/github/webhook", post(gh_webhook))
         .merge(api)
         .with_state(state)
 }
@@ -68,7 +78,7 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> ApiError {
     (code, Json(json!({"error": msg.into()})))
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -465,4 +475,97 @@ async fn health(State(st): State<AppState>) -> Json<Value> {
         "version": crate::VERSION,
         "password_login": !st.auth.usernames().await.is_empty(),
     }))
+}
+
+/// The address GitHub should call back: AOS_PUBLIC_URL, or the scheme and
+/// host this request came in on.
+fn public_url(headers: &HeaderMap) -> String {
+    if let Ok(u) = std::env::var("AOS_PUBLIC_URL")
+        && !u.trim().is_empty()
+    {
+        return u.trim().trim_end_matches('/').to_string();
+    }
+    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("localhost:7700");
+    let scheme = if via_https(headers) { "https" } else { "http" };
+    format!("{scheme}://{host}")
+}
+
+async fn gh_view(State(st): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    Json(st.gh.view(&public_url(&headers)).await)
+}
+
+#[derive(Deserialize)]
+struct ManifestBody {
+    #[serde(default)]
+    org: Option<String>,
+}
+
+async fn gh_manifest(State(st): State<AppState>, headers: HeaderMap, Json(b): Json<ManifestBody>) -> Result<Json<Value>, ApiError> {
+    let url = public_url(&headers);
+    if !url.starts_with("https://") {
+        return Err(bad(StatusCode::BAD_REQUEST, "open the dashboard on your https domain to connect GitHub (GitHub must reach the webhook)"));
+    }
+    st.gh.manifest(&url, b.org.as_deref()).await.map(Json).map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+#[derive(Deserialize)]
+struct GhSettings {
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+async fn gh_settings(State(st): State<AppState>, headers: HeaderMap, Json(b): Json<GhSettings>) -> Result<Json<Value>, ApiError> {
+    st.gh.set_model(b.provider, b.model).await.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(st.gh.view(&public_url(&headers)).await))
+}
+
+async fn gh_disconnect(State(st): State<AppState>) -> Result<StatusCode, ApiError> {
+    st.gh.disconnect().await.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn redirect(to: &str) -> Response {
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to.to_string())]).into_response()
+}
+
+async fn gh_callback(State(st): State<AppState>, Query(q): Query<BTreeMap<String, String>>) -> Response {
+    let (Some(code), Some(state)) = (q.get("code"), q.get("state")) else {
+        return redirect("/?github=missing-code");
+    };
+    match st.gh.callback(code, state).await {
+        Ok(install) => redirect(&install),
+        Err(e) => {
+            eprintln!("aos github callback: {e:#}");
+            redirect("/?github=failed")
+        }
+    }
+}
+
+async fn gh_setup(State(st): State<AppState>, Query(q): Query<BTreeMap<String, String>>) -> Response {
+    let Some(id) = q.get("installation_id").and_then(|v| v.parse::<u64>().ok()) else {
+        return redirect("/?github=missing-installation");
+    };
+    match st.gh.setup(id).await {
+        Ok(()) => redirect("/?github=connected"),
+        Err(e) => {
+            eprintln!("aos github setup: {e:#}");
+            redirect("/?github=failed")
+        }
+    }
+}
+
+async fn gh_webhook(State(st): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> StatusCode {
+    let sig = headers.get("x-hub-signature-256").and_then(|v| v.to_str().ok());
+    if !st.gh.verify(&body, sig).await {
+        return StatusCode::UNAUTHORIZED;
+    }
+    let event = headers.get("x-github-event").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    // GitHub waits at most 10 seconds for a reply, so the work runs on its own.
+    tokio::spawn(crate::github::handle(st.gh.clone(), st.eng.clone(), event, payload));
+    StatusCode::ACCEPTED
 }

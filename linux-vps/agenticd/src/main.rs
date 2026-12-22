@@ -54,7 +54,8 @@ async fn main() -> Result<()> {
     });
 
     let auth = Arc::new(agenticd::auth::Auth::open(std::path::Path::new(&args.state))?);
-    let app = web::router(web::AppState { store: store.clone(), auth, eng, trace_note });
+    let gh = agenticd::github::GitHub::open(std::path::Path::new(&args.state), eng.http.clone())?;
+    let app = web::router(web::AppState { store: store.clone(), auth, eng, trace_note, gh });
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .with_context(|| format!("bind {}", args.listen))?;

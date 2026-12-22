@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
-import { Cpu, LogOut, Plus, Settings2 } from "lucide-react"
+import { Cpu, LogOut, Plug, Plus, Settings2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { ConnectorsDialog } from "@/components/connectors"
 import { NewTaskDialog, ProvidersDialog } from "@/components/dialogs"
 import { Feed, StatusBadge } from "@/components/feed"
 import { SystemPanel } from "@/components/system-panel"
@@ -21,6 +22,13 @@ export default function App() {
   const [current, setCurrent] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [provOpen, setProvOpen] = useState(false)
+  // GitHub sends the browser back here with ?github=connected (or failed).
+  const [ghNotice] = useState(() => {
+    const v = new URLSearchParams(window.location.search).get("github")
+    if (v) window.history.replaceState(null, "", "/")
+    return v === "connected" ? "GitHub is connected." : v ? "GitHub connect did not finish. Try again." : ""
+  })
+  const [connOpen, setConnOpen] = useState(ghNotice !== "")
 
   const refresh = useCallback(async () => {
     try {
@@ -69,6 +77,9 @@ export default function App() {
           </Button>
           <Button size="sm" variant="outline" onClick={() => setProvOpen(true)}>
             <Settings2 /> Providers
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setConnOpen(true)} aria-label="Connectors">
+            <Plug />
           </Button>
         </div>
         <ScrollArea className="min-h-0 flex-1">
@@ -144,6 +155,7 @@ export default function App() {
         }}
       />
       <ProvidersDialog open={provOpen} onOpenChange={setProvOpen} onSaved={refresh} />
+      <ConnectorsDialog open={connOpen} onOpenChange={setConnOpen} providers={providers} notice={ghNotice} />
     </div>
   )
 }

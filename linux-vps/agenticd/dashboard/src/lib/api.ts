@@ -61,6 +61,16 @@ export interface SystemInfo {
   proctrace: { available: boolean; note: string | null }
 }
 
+export type GitHubState = {
+  connected: boolean
+  app: { id: number; slug: string; html_url: string; owner: string } | null
+  install_url: string | null
+  installations: { id: number; account: string; repository_selection: string }[]
+  provider: string | null
+  model: string | null
+  webhook_url: string
+}
+
 export class Unauthorized extends Error {}
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -84,6 +94,11 @@ export const api = {
   logout: () => call<{ ok: boolean }>("POST", "/api/logout"),
   me: () => call<{ username: string | null }>("GET", "/api/me"),
   providers: () => call<Provider[]>("GET", "/api/providers"),
+  github: () => call<GitHubState>("GET", "/api/github"),
+  githubManifest: (org?: string) => call<{ action: string; manifest: string }>("POST", "/api/github/manifest", { org }),
+  githubSettings: (provider: string | null, model: string | null) =>
+    call<GitHubState>("PUT", "/api/github/settings", { provider, model }),
+  githubDisconnect: () => call<null>("DELETE", "/api/github"),
   saveProvider: (id: string, body: Record<string, unknown>) =>
     call<Provider>("PUT", `/api/providers/${encodeURIComponent(id)}`, body),
   deleteProvider: (id: string) => call<null>("DELETE", `/api/providers/${encodeURIComponent(id)}`),

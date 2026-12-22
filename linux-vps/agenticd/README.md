@@ -43,6 +43,34 @@ What the agent has, and where each idea comes from:
 Nothing here is a hidden prompt: tool descriptions are one line each and visible in
 every recorded request, and a context checkpoint is recorded as `_first_message_as_sent`.
 
+## GitHub agent
+
+Connect once from the dashboard: **Connectors (plug button) → Connect GitHub**. The
+dashboard posts a GitHub App manifest to GitHub; GitHub creates a private app in
+your account (or the organization you name), sends you back with a one-time code
+that the engine exchanges for the app's id, private key and webhook secret (kept in
+`github.json`, mode 0600, never shown), and then you pick the repositories to install
+it on. The dashboard must be open on your https domain, because GitHub calls
+`https://YOUR_DOMAIN/api/github/webhook`.
+
+Then, on any of those repositories:
+
+- **`@aos …` in an issue comment** (by an owner, member or collaborator): aos reacts
+  with 👀, clones the repository with a one-hour installation token, works on a new
+  branch `aos/issue-N-…`, commits as `<app>[bot]`, pushes, opens a pull request
+  ("For #N") and replies with the link.
+- **`@aos …` on a pull request** (conversation or review comment): aos works on that
+  pull request's branch and pushes to it. Pull requests from forks are refused.
+- **A failed check on a branch aos opened:** aos reads the check's output and, for
+  GitHub Actions, the last 200 lines of the job log, then pushes a fix. At most 3
+  fixes per pull request.
+
+Safety: deliveries are accepted only with a valid `X-Hub-Signature-256` (HMAC-SHA256,
+constant-time check); the callback only with the one-time `state` it issued (valid
+one hour); the setup step only for installations of this app. The token never
+reaches the agent's tools or the clone's config. Work on one repository runs one task
+at a time. Pick the provider and model for GitHub work in the same dialog.
+
 ## What it does
 
 - **Tasks:** you give a prompt and a repository (git URL, or a folder on the server).
@@ -286,6 +314,7 @@ Components are the official shadcn/ui ones (`dashboard/src/components/ui`).
 cargo build
 ./tests/e2e.sh
 ./tests/coding_e2e.sh
+./tests/github_e2e.sh
 cargo test          # unit tests, including Codex's own apply_patch parser tests
 ```
 
@@ -293,6 +322,11 @@ cargo test          # unit tests, including Codex's own apply_patch parser tests
 three read-only tools in parallel, the repo map, a hash-anchored read, a patch,
 an undo point, a Python error with its code window, a history search, and
 `aos undo --all` putting the folder back exactly.
+
+`tests/github_e2e.sh` runs the daemon against stand-ins for GitHub (JWT signatures
+checked with openssl), a bare git repository and the model: connect, install, a
+signed `@aos` comment that becomes a pushed branch and a pull request, refused
+unsigned deliveries and wrong `state`, and a failed check that gets a fix pushed.
 
 `tests/e2e.sh` runs the daemon against `tests/mock_provider.py`, a scripted stand-in
 for both formats, and checks that tasks finish, that no system prompt is ever sent,
@@ -317,6 +351,7 @@ src/coding/guard.rs   loop guard
 src/coding/context.rs what the model is sent: masking and checkpoints
 src/coding/checkpoint.rs  undo points
 src/bin/aos.rs        the aos CLI
+src/github.rs         GitHub App: manifest connect, tokens, webhooks, PR and CI-fix jobs
 src/proctrace.rs      kernel process connector (netlink)
 src/sysstate.rs       /proc and /sys sampler
 src/store.rs          state folder, task records, ordered event log
