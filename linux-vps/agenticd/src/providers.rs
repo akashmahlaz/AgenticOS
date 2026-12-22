@@ -115,6 +115,13 @@ pub struct Turn {
     pub text: String,
     pub calls: Vec<ToolCall>,
     pub stop: String,
+    /// Token usage exactly as the provider reported it.
+    pub usage: Value,
+    /// The request body as sent, with `messages` cut to the ones new since the
+    /// last request (the full history is the concatenation of every step's).
+    pub request: Value,
+    /// The provider's reply, unchanged.
+    pub response: Value,
 }
 
 /// One model conversation, kept in the provider's own wire format and only
@@ -124,6 +131,7 @@ pub struct Conversation {
     model: String,
     system: Option<String>,
     messages: Vec<Value>,
+    sent_upto: usize,
 }
 
 impl Conversation {
@@ -138,7 +146,7 @@ impl Conversation {
             messages.push(json!({"role": "system", "content": s}));
         }
         messages.push(json!({"role": "user", "content": prompt}));
-        Self { provider, model, system, messages }
+        Self { provider, model, system, messages, sent_upto: 0 }
     }
 
     pub fn model(&self) -> &str {
@@ -215,7 +223,9 @@ impl Conversation {
         if let Some(k) = self.provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             headers.push(("authorization".to_string(), format!("Bearer {k}")));
         }
+        let request = self.request_view(&body);
         let resp = self.post(http, &url, headers, Value::Object(body)).await?;
+        let usage = resp.get("usage").cloned().unwrap_or(Value::Null);
 
         let choice = resp
             .pointer("/choices/0")
@@ -253,7 +263,8 @@ impl Conversation {
         // Append the assistant message exactly as returned (reasoning included,
         // which hosts such as DeepSeek require back on tool-call turns).
         self.messages.push(message);
-        Ok(Turn { thinking, text, calls, stop })
+        self.sent_upto = self.messages.len();
+        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp })
     }
 
     async fn step_anthropic(&mut self, http: &reqwest::Client, tools: &[ToolSpec]) -> Result<Turn> {
@@ -278,7 +289,9 @@ impl Conversation {
         if let Some(k) = self.provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             headers.push(("x-api-key".to_string(), k.to_string()));
         }
+        let request = self.request_view(&body);
         let resp = self.post(http, &url, headers, Value::Object(body)).await?;
+        let usage = resp.get("usage").cloned().unwrap_or(Value::Null);
 
         let content = resp
             .get("content")
@@ -321,7 +334,18 @@ impl Conversation {
         }
         // Append the content blocks unchanged (thinking blocks included).
         self.messages.push(json!({"role": "assistant", "content": content}));
-        Ok(Turn { thinking, text, calls, stop })
+        self.sent_upto = self.messages.len();
+        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp })
+    }
+
+    /// The request body to record: same fields, only the messages not shown before.
+    fn request_view(&mut self, body: &Map<String, Value>) -> Value {
+        let mut v = body.clone();
+        let new: Vec<Value> = self.messages[self.sent_upto..].to_vec();
+        v.insert("messages".into(), Value::Array(new));
+        v.insert("_earlier_messages".into(), json!(self.sent_upto));
+        self.sent_upto = self.messages.len();
+        Value::Object(v)
     }
 
     async fn post(

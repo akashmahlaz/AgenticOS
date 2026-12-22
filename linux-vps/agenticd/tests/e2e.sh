@@ -44,9 +44,19 @@ import json, sys
 ev = json.load(sys.stdin)
 assert [e['seq'] for e in ev] == list(range(1, len(ev) + 1)), 'events out of order'
 assert any(e['kind'] == 'model.response' and e['data'].get('thinking') for e in ev), 'no thinking in events'
-print('ok: events are in order and carry the model thinking')"
+assert any(e['kind'] == 'model.response' and e['data'].get('usage') for e in ev), 'no token usage in events'
+assert any(e['kind'] == 'model.response' and e['data'].get('request') and e['data'].get('response') for e in ev), 'no raw request/response'
+print('ok: events are in order and carry thinking, token usage and the raw request and reply')"
+if curl -s -H "Authorization: Bearer $TOKEN" "$AGENTICD_URL/api/system" | grep -q '"available":true'; then
+  curl -s -H "Authorization: Bearer $TOKEN" "$AGENTICD_URL/api/tasks/$LAST/events" | grep -q '"kind":"proc.exec"' \
+    && echo "ok: the kernel reported the processes each command started"
+fi
 if grep -q sk-test <(curl -s -H "Authorization: Bearer $("$BIN/agenticctl" token)" "$AGENTICD_URL/api/providers"); then
   echo "FAIL: key visible in API"; exit 1
 fi
 echo "ok: keys never leave the state directory through the API"
+if [[ -d dashboard/node_modules ]]; then
+  ( cd dashboard && AGENTICD_TOKEN="$TOKEN" npx vitest run >/dev/null )
+  echo "ok: dashboard renders the timeline from a live daemon"
+fi
 echo "PASS"

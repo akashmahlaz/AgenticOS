@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{
-        Html, IntoResponse, Response,
+        IntoResponse, Response,
         sse::{Event as SseEvent, KeepAlive, Sse},
     },
     routing::{get, post, put},
@@ -21,15 +21,18 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
+use include_dir::{Dir, include_dir};
 use tokio_stream::{Stream, StreamExt, wrappers::BroadcastStream};
 
-const PANEL: &str = include_str!("../web/index.html");
+static DASHBOARD: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 const COOKIE: &str = "agenticd_token";
 
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<Store>,
-    pub http: reqwest::Client,
+    pub eng: Arc<agent::Engine>,
+    /// Why the kernel process trace is off, when it is.
+    pub trace_note: Option<String>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -41,10 +44,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tasks/{id}/events", get(task_events))
         .route("/api/tasks/{id}/stream", get(task_stream))
         .route("/api/tasks/{id}/cancel", post(cancel_task))
+        .route("/api/system", get(system))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Router::new()
-        .route("/", get(|| async { Html(PANEL) }))
+        .route("/", get(|| async { asset("index.html") }))
+        .route("/assets/{*path}", get(|Path(p): Path<String>| async move { asset(&format!("assets/{p}")) }))
         .route("/api/health", get(|| async { Json(json!({"ok": true, "version": crate::VERSION})) }))
         .route("/api/login", post(login))
         .merge(api)
@@ -241,7 +246,7 @@ async fn create_task(State(st): State<AppState>, Json(input): Json<TaskInput>) -
         .open_handle(&id)
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    tokio::spawn(agent::run_task(st.store.clone(), st.http.clone(), id, h));
+    tokio::spawn(agent::run_task(st.eng.clone(), id, h));
     Ok(Json(meta))
 }
 
@@ -312,4 +317,31 @@ async fn cancel_task(State(st): State<AppState>, Path(id): Path<String>) -> Resu
         }
         None => Err(bad(StatusCode::CONFLICT, "task is not running")),
     }
+}
+
+/// Serve a file of the built dashboard (compiled into the binary).
+fn asset(path: &str) -> Response {
+    let Some(file) = DASHBOARD.get_file(path) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let mime = match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff2" => "font/woff2",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)], file.contents()).into_response()
+}
+
+async fn system(State(st): State<AppState>) -> Json<Value> {
+    let snap = st.eng.sys.read().await.clone();
+    Json(json!({
+        "snapshot": snap,
+        "proctrace": {"available": st.eng.tracer.available, "note": st.trace_note},
+    }))
 }

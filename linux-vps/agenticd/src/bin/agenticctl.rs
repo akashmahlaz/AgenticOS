@@ -286,6 +286,15 @@ fn print_event(ev: &Value) {
             let mark = if d["is_error"].as_bool() == Some(true) { "✗" } else { "✓" };
             println!("#{seq} {mark}      {}", short(&s(d, "output").replace('\n', " ⏎ "), 200));
         }
+        "proc.exec" => {
+            let argv: Vec<&str> = d["argv"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            println!("#{seq}   proc {} {}", d["pid"], short(&argv.join(" "), 160));
+        }
+        "proc.exit" => {
+            if d["exit_code"].as_i64().unwrap_or(0) != 0 || d["signal"].as_i64().unwrap_or(0) != 0 {
+                println!("#{seq}   exit {} code {} signal {}", d["pid"], d["exit_code"], d["signal"]);
+            }
+        }
         "task.error" => println!("#{seq} error  {}", s(d, "message")),
         "task.finished" => println!("#{seq} done   {}: {}", d["status"].as_str().unwrap_or(""), short(s(d, "result"), 600)),
         other => println!("#{seq} {other}"),

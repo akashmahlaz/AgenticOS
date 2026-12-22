@@ -4,6 +4,8 @@
 use crate::events::now_ms;
 use crate::providers::{Conversation, ToolResult};
 use crate::store::{Store, TaskHandle, TaskStatus};
+use crate::proctrace::Tracer;
+use crate::sysstate;
 use crate::tools;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
@@ -11,8 +13,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::process::Command;
 
-pub async fn run_task(store: Arc<Store>, http: reqwest::Client, task_id: String, h: Arc<TaskHandle>) {
-    let outcome = run_inner(&store, &http, &task_id, &h).await;
+pub struct Engine {
+    pub store: Arc<Store>,
+    pub http: reqwest::Client,
+    pub tracer: Tracer,
+    pub sys: sysstate::Shared,
+}
+
+pub async fn run_task(eng: Arc<Engine>, task_id: String, h: Arc<TaskHandle>) {
+    let store = eng.store.clone();
+    let outcome = run_inner(&eng, &task_id, &h).await;
     let (status, result) = match outcome {
         Ok((status, text)) => (status, text),
         Err(e) => {
@@ -39,12 +49,9 @@ pub async fn run_task(store: Arc<Store>, http: reqwest::Client, task_id: String,
     store.drop_handle(&task_id).await;
 }
 
-async fn run_inner(
-    store: &Arc<Store>,
-    http: &reqwest::Client,
-    task_id: &str,
-    h: &Arc<TaskHandle>,
-) -> Result<(TaskStatus, String)> {
+async fn run_inner(eng: &Engine, task_id: &str, h: &Arc<TaskHandle>) -> Result<(TaskStatus, String)> {
+    let store = &eng.store;
+    let http = &eng.http;
     let meta = store
         .update_task(task_id, |m| m.status = TaskStatus::Running)
         .await?;
@@ -113,6 +120,9 @@ async fn run_inner(
                     "text": turn.text,
                     "tool_calls": turn.calls,
                     "stop": turn.stop,
+                    "usage": turn.usage,
+                    "request": turn.request,
+                    "response": turn.response,
                 }),
             )
             .await;
@@ -143,7 +153,24 @@ async fn run_inner(
                     meta: json!({}),
                 }
             } else {
-                tools::run(&call.name, &call.input, &workdir, task_id, h.cancel_tx.subscribe()).await
+                let started = std::time::Instant::now();
+                let mut o = tools::run(
+                    &call.name,
+                    &call.input,
+                    tools::Ctx {
+                        cwd: &workdir,
+                        task_id,
+                        call_id: &call.id,
+                        cancel: h.cancel_tx.subscribe(),
+                        tracer: &eng.tracer,
+                        sys: &eng.sys,
+                    },
+                )
+                .await;
+                if let Some(m) = o.meta.as_object_mut() {
+                    m.entry("duration_ms").or_insert(json!(started.elapsed().as_millis() as u64));
+                }
+                o
             };
             store
                 .emit(

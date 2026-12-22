@@ -1,6 +1,6 @@
 [package]
 name = "agenticd"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "AgenticOS Linux engine: root-level agent daemon with a provider-agnostic model layer"
 license = "UNLICENSED"
@@ -27,6 +27,8 @@ serde_json = "1"
 clap = { version = "4", features = ["derive", "env"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 anyhow = "1"
+libc = "0.2"
+include_dir = "0.7"
 
 [profile.release]
 lto = true
