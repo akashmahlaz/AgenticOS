@@ -1,0 +1,119 @@
+# Installs or updates the AgenticOS Linux engine (agenticd) on your VM, sets the
+# dashboard sign-in, and serves the dashboard on your domain through a Cloudflare
+# Tunnel. Runs on every push to main that touches the engine, or by hand from the
+# Actions tab. Everything secret comes from this repository's Actions secrets.
+#
+# Required secrets: VM_HOST, VM_USER, VM_SSH_KEY
+# Optional secrets: VM_SSH_PORT, VM_SSH_KNOWN_HOSTS,
+#                   DASHBOARD_USER, DASHBOARD_PASSWORD,
+#                   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_ZONE_ID, AGENTICOS_DOMAIN
+name: Deploy Linux engine
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "linux-vps/agenticd/**"
+      - ".github/workflows/deploy-linux-engine.yml"
+
+concurrency:
+  group: deploy-linux-engine
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      DASHBOARD_USER: ${{ secrets.DASHBOARD_USER }}
+      DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      AGENTICOS_DOMAIN: ${{ secrets.AGENTICOS_DOMAIN }}
+    steps:
+      - name: Check secrets
+        id: check
+        run: |
+          if [[ -z "$VM_HOST" || -z "$VM_USER" || -z "$VM_SSH_KEY" ]]; then
+            echo "::notice::Add VM_HOST, VM_USER and VM_SSH_KEY in Settings > Secrets and variables > Actions to deploy. Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          if [[ -n "$CLOUDFLARE_API_TOKEN$AGENTICOS_DOMAIN" ]]; then
+            for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_ZONE_ID AGENTICOS_DOMAIN; do
+              [[ -n "${!v}" ]] || { echo "::error::$v is missing, and the Cloudflare step needs all four Cloudflare secrets."; exit 1; }
+            done
+            echo "tunnel=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "$DASHBOARD_USER$DASHBOARD_PASSWORD" ]]; then
+            [[ -n "$DASHBOARD_USER" && -n "$DASHBOARD_PASSWORD" ]] || { echo "::error::Set both DASHBOARD_USER and DASHBOARD_PASSWORD."; exit 1; }
+            [[ "$DASHBOARD_USER" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || { echo "::error::DASHBOARD_USER may use only letters, digits, dot, dash and underscore (up to 32)."; exit 1; }
+            (( ${#DASHBOARD_PASSWORD} >= 10 )) || { echo "::error::DASHBOARD_PASSWORD must be at least 10 characters."; exit 1; }
+            echo "user=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check.outputs.ready == 'true'
+
+      - name: Set up SSH
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/vm_key
+          chmod 600 ~/.ssh/vm_key
+          PORT=${VM_SSH_PORT:-22}
+          if [[ -n "$VM_SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::VM_SSH_KNOWN_HOSTS is not set, so the VM's host key is trusted on first use."
+            ssh-keyscan -p "$PORT" "$VM_HOST" > ~/.ssh/known_hosts 2>/dev/null
+          fi
+          cat > ~/.ssh/config <<CFG
+          Host vm
+            HostName $VM_HOST
+            User $VM_USER
+            Port $PORT
+            IdentityFile ~/.ssh/vm_key
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          CFG
+          if [[ "$VM_USER" == "root" ]]; then echo "SUDO=" >> "$GITHUB_ENV"; else echo "SUDO=sudo -n" >> "$GITHUB_ENV"; fi
+          ssh vm true
+
+      - name: Install or update the engine
+        if: steps.check.outputs.ready == 'true'
+        run: ssh vm "$SUDO env AGENTICOS_REF=$GITHUB_SHA bash -s" < linux-vps/agenticd/scripts/vm-bootstrap.sh
+
+      - name: Set the dashboard user
+        if: steps.check.outputs.user == 'true'
+        run: printf '%s\n' "$DASHBOARD_PASSWORD" | ssh vm "$SUDO agenticctl user set '$DASHBOARD_USER' --password-stdin"
+
+      - name: Serve the dashboard on your domain
+        if: steps.check.outputs.tunnel == 'true'
+        run: |
+          TOKEN=$(bash linux-vps/agenticd/scripts/cloudflare-tunnel.sh)
+          echo "::add-mask::$TOKEN"
+          printf '%s\n' "$TOKEN" | ssh vm "$SUDO bash /opt/agenticos/linux-vps/agenticd/scripts/vm-tunnel.sh"
+
+      - name: Check it answers
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          ssh vm "curl -fsS http://127.0.0.1:7700/api/health"; echo
+          if [[ "${{ steps.check.outputs.tunnel }}" == "true" ]]; then
+            for i in $(seq 1 20); do
+              if curl -fsS "https://$AGENTICOS_DOMAIN/api/health"; then echo; echo "Dashboard: https://$AGENTICOS_DOMAIN"; exit 0; fi
+              sleep 6
+            done
+            echo "::warning::https://$AGENTICOS_DOMAIN did not answer yet. DNS can take a few minutes."
+          fi

@@ -12,6 +12,7 @@
 //!   and are never returned by the API.
 
 pub mod agent;
+pub mod auth;
 pub mod events;
 pub mod proctrace;
 pub mod providers;

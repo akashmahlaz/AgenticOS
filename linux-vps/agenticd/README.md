@@ -1,4 +1,4 @@
-# agenticd — AgenticOS Linux engine (v0.2)
+# agenticd — AgenticOS Linux engine (v0.3)
 
 A root-level Rust daemon, run by systemd, that takes a task, lets a model work on a
 repository, and records every step in order. Levels from [`../LEVELS.md`](../LEVELS.md):
@@ -53,7 +53,50 @@ Any cloud VM works. A good start:
 - **Network:** only SSH (port 22) open. The panel stays on `127.0.0.1` and you reach it
   through SSH.
 
-## Install
+## Deploy from GitHub (recommended)
+
+The workflow `.github/workflows/deploy-linux-engine.yml` installs or updates the engine
+on your VM over SSH, sets your dashboard sign-in, and serves the dashboard on your
+domain through a Cloudflare Tunnel. No keys or passwords go in chat or in the repo.
+
+Add these in **GitHub → AgenticOS → Settings → Secrets and variables → Actions → New
+repository secret**:
+
+| Secret | What to put in it | Needed |
+|---|---|---|
+| `VM_HOST` | The VM's IP address or hostname | yes |
+| `VM_USER` | The SSH user, for example `root` or `ubuntu` (needs passwordless sudo if not root) | yes |
+| `VM_SSH_KEY` | The private SSH key that logs in to the VM (the whole file, including the BEGIN and END lines) | yes |
+| `VM_SSH_PORT` | Only if SSH is not on port 22 | no |
+| `VM_SSH_KNOWN_HOSTS` | Output of `ssh-keyscan YOUR_VM_IP`, so the VM's identity is pinned | recommended |
+| `DASHBOARD_USER` | Your dashboard username | for web sign-in |
+| `DASHBOARD_PASSWORD` | Your dashboard password, at least 10 characters | for web sign-in |
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare API token with **Account → Cloudflare Tunnel → Edit** and **Zone → DNS → Edit** | for your domain |
+| `CLOUDFLARE_ACCOUNT_ID` | Shown on your domain's Overview page in Cloudflare | for your domain |
+| `CLOUDFLARE_ZONE_ID` | Shown on the same Overview page | for your domain |
+| `AGENTICOS_DOMAIN` | The hostname to use, for example `os.yourdomain.com` | for your domain |
+
+Then open **Actions → Deploy Linux engine → Run workflow**. After that, every push to
+`main` that changes the engine deploys it again. When it finishes, open
+`https://AGENTICOS_DOMAIN`, sign in with your username and password, and add
+providers from the dashboard.
+
+The tunnel connects out from the VM to Cloudflare, so no inbound port has to be open,
+and Cloudflare serves it over HTTPS. A deploy restarts the engine, so a running task
+is marked interrupted.
+
+## Sign-in
+
+- **Username and password:** set on the server with `sudo agenticctl user set NAME`
+  (it asks for the password), or by the deploy workflow. Only an Argon2id hash is
+  stored, in `/var/lib/agenticos/users.json` (mode 0600). A browser session lasts 7
+  days and changing a password signs that user out everywhere.
+- **Failed attempts:** 5 wrong tries from one visitor, or for one username, lock
+  sign-in for 15 minutes. Behind the tunnel the visitor's real address is used.
+- **Admin token:** `sudo agenticctl token` still works for the CLI, scripts and as a
+  fallback on the sign-in page.
+
+## Install by hand
 
 On the server, as root:
 
@@ -151,6 +194,11 @@ agenticctl provider set my-host --kind openai --base-url https://example.com/v1 
 agenticctl provider list
 agenticctl provider rm my-host
 
+# Dashboard sign-in users (asks for the password without showing it)
+agenticctl user set akash
+agenticctl user list
+agenticctl user rm akash
+
 # Run a task and follow it live
 agenticctl task run "Fix the failing invoice test" --repo https://github.com/OWNER/REPO --provider anthropic
 agenticctl task list
@@ -179,6 +227,9 @@ All routes except `/`, `/api/health` and `/api/login` need `Authorization: Beare
 | GET | `/api/tasks/{id}/events?after=N` | Steps after `N`, as JSON |
 | GET | `/api/tasks/{id}/stream` | Live steps (Server-Sent Events, history first) |
 | GET | `/api/system` | Live server state and whether the kernel trace is on |
+| POST | `/api/login` | `{username, password}` or `{token}`; sets a session cookie (no auth needed) |
+| POST | `/api/logout` | Ends the session |
+| GET/PUT/DELETE | `/api/users`, `/api/users/{name}` | List users, set a password (`{password}`), remove a user |
 | POST | `/api/tasks/{id}/cancel` | Stop a running task (kills its whole process group) |
 
 This API is what the Android app, a full dashboard and Silicon can build on later.
@@ -226,4 +277,8 @@ dashboard/            React + shadcn/ui source
 web/dist/             built dashboard, embedded in the binary
 packaging/agenticd.service
 scripts/install.sh, scripts/uninstall.sh
+scripts/vm-bootstrap.sh   used by the deploy workflow on the VM
+scripts/vm-tunnel.sh      installs cloudflared as a service with the tunnel token
+scripts/cloudflare-tunnel.sh  creates or updates the tunnel, route and DNS record
+src/auth.rs           users, sessions, failed-attempt limit
 ```

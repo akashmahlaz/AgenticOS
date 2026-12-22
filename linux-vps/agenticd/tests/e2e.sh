@@ -55,6 +55,14 @@ if grep -q sk-test <(curl -s -H "Authorization: Bearer $("$BIN/agenticctl" token
   echo "FAIL: key visible in API"; exit 1
 fi
 echo "ok: keys never leave the state directory through the API"
+
+printf 'e2e-password-123\n' | "$BIN/agenticctl" user set tester --password-stdin >/dev/null
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -c "$WORK/cookies" -H 'content-type: application/json' -d '{"username":"tester","password":"e2e-password-123"}' "$AGENTICD_URL/api/login")
+[[ "$CODE" == 200 ]] || { echo "FAIL: password sign-in returned $CODE"; exit 1; }
+[[ $(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/cookies" "$AGENTICD_URL/api/tasks") == 200 ]] || { echo "FAIL: session cookie not accepted"; exit 1; }
+[[ $(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d '{"username":"tester","password":"wrong-password"}' "$AGENTICD_URL/api/login") == 401 ]] || { echo "FAIL: wrong password accepted"; exit 1; }
+grep -q 'e2e-password-123' "$AGENTICD_STATE/users.json" && { echo "FAIL: password stored in plain text"; exit 1; }
+echo "ok: username and password sign-in works, and only an Argon2id hash is stored"
 if [[ -d dashboard/node_modules ]]; then
   ( cd dashboard && AGENTICD_TOKEN="$TOKEN" npx vitest run >/dev/null )
   echo "ok: dashboard renders the timeline from a live daemon"

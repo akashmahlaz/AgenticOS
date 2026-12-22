@@ -1,6 +1,6 @@
 [package]
 name = "agenticd"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "AgenticOS Linux engine: root-level agent daemon with a provider-agnostic model layer"
 license = "UNLICENSED"
@@ -29,6 +29,7 @@ uuid = { version = "1", features = ["v4", "v7", "serde"] }
 anyhow = "1"
 libc = "0.2"
 include_dir = "0.7"
+argon2 = { version = "0.6", features = ["getrandom"] }
 
 [profile.release]
 lto = true
