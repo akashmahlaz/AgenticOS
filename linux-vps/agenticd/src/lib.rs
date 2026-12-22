@@ -13,6 +13,7 @@
 
 pub mod agent;
 pub mod auth;
+pub mod coding;
 pub mod events;
 pub mod proctrace;
 pub mod providers;

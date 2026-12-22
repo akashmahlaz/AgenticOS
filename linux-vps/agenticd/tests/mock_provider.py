@@ -25,6 +25,15 @@ SCRIPT = [
     ("bash", {"command": "git status --short"}),
 ]
 SLEEP_SCRIPT = [("bash", {"command": "sleep 300 & sleep 300; echo never"})]
+# A prompt containing CODE runs the coding tools; each step is one model turn,
+# and the first turn asks for three read-only tools at once.
+CODE_STEPS = [
+    [("search", {"query": "greet"}), ("repo_map", {"query": "greet name"}), ("find_files", {"query": "app"})],
+    [("read_file", {"path": "app.py"})],
+    [("apply_patch", {"patch": "*** Begin Patch\n*** Update File: app.py\n@@ def greet(name):\n-    return 'hi ' + name\n+    return 'hello ' + name\n*** Add File: notes.md\n+aos was here\n*** End Patch"})],
+    [("bash", {"command": "python3 broken.py"})],
+    [("search_history", {"query": "greet name"})],
+]
 FINAL = "Done: listed the repo, added AGENTICOS_TEST.md and checked git status."
 
 
@@ -47,6 +56,13 @@ class H(BaseHTTPRequestHandler):
             f.write(json.dumps({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body}) + "\n")
         first = body["messages"][0] if body["messages"][0].get("role") == "user" else body["messages"][1]
         script = SLEEP_SCRIPT if "SLEEP" in str(first.get("content")) else SCRIPT
+        if "CODE" in str(first.get("content")) and self.path.endswith("/chat/completions"):
+            done = sum(1 for m in body["messages"] if m.get("role") == "assistant")
+            if done < len(CODE_STEPS):
+                calls = [{"id": f"call_{done}_{i}", "type": "function", "function": {"name": n, "arguments": json.dumps(a)}} for i, (n, a) in enumerate(CODE_STEPS[done])]
+                msg = {"role": "assistant", "content": None, "reasoning_content": f"Code step {done + 1}.", "tool_calls": calls}
+                return self.send({"choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 200, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 150}}})
+            return self.send({"choices": [{"index": 0, "message": {"role": "assistant", "content": "Changed greet to say hello."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 300, "completion_tokens": 10}})
         if self.path.endswith("/chat/completions"):
             done = sum(1 for m in body["messages"] if m.get("role") == "tool")
             if done < len(script):

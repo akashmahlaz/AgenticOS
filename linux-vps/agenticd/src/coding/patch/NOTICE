@@ -1,0 +1,6 @@
+The files parser.rs, streaming_parser.rs, seek_sequence.rs and text_file.rs in
+this folder, and the compute_replacements function in mod.rs, come from OpenAI
+Codex (https://github.com/openai/codex, codex-rs/apply-patch, commit 157d33b),
+licensed under the Apache License 2.0 (see LICENSE-APACHE). Changes: module
+paths, removal of two tests that used Codex-internal path helpers, the
+ApplyPatchArgs struct moved into parser.rs, and a synchronous error type.

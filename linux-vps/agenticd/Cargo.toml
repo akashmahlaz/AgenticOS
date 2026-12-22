@@ -1,6 +1,6 @@
 [package]
 name = "agenticd"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "AgenticOS Linux engine: root-level agent daemon with a provider-agnostic model layer"
 license = "UNLICENSED"
@@ -17,6 +17,10 @@ path = "src/main.rs"
 name = "agenticctl"
 path = "src/bin/agenticctl.rs"
 
+[[bin]]
+name = "aos"
+path = "src/bin/aos.rs"
+
 [dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
@@ -30,8 +34,23 @@ anyhow = "1"
 libc = "0.2"
 include_dir = "0.7"
 argon2 = { version = "0.6", features = ["getrandom"] }
+tree-sitter = "0.27"
+tree-sitter-tags = "0.27"
+tree-sitter-rust = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-javascript = "0.25"
+tree-sitter-typescript = "0.23"
+tree-sitter-go = "0.25"
+ignore = "0.4"
+regex = "1"
+similar = "3"
+thiserror = "2"
+futures = "0.3"
 
 [profile.release]
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+pretty_assertions = "1"

@@ -1,4 +1,4 @@
-# agenticd — AgenticOS Linux engine (v0.3)
+# aos engine (agenticd) — AgenticOS Linux engine (v0.4)
 
 A root-level Rust daemon, run by systemd, that takes a task, lets a model work on a
 repository, and records every step in order. Levels from [`../LEVELS.md`](../LEVELS.md):
@@ -12,11 +12,43 @@ repository, and records every step in order. Levels from [`../LEVELS.md`](../LEV
 | L3 eBPF | file opens and network connections per task, args captured in the kernel | after D-Bus |
 | L4/L5 | kernel module, custom kernel | later, on a test VM |
 
+## aos: the coding agent
+
+One engine, several ways in. The `aos` CLI runs the same engine in whatever folder
+you are in, with no daemon; the server (`agenticd`) runs it for the web panel.
+
+```bash
+aos provider set ds --kind openai --base-url https://api.deepseek.com --model deepseek-chat --key-env DEEPSEEK_API_KEY
+aos "make the failing test pass"     # streams thinking, every tool call and its result
+aos map "auth session"               # the repo map the agent sees
+aos search "verify_password"         # ranked code search
+aos undo                             # put back the files the last step changed (--all: the whole task)
+```
+
+What the agent has, and where each idea comes from:
+
+| Part | What it does | From |
+|---|---|---|
+| `apply_patch` | Edits as `*** Begin Patch` hunks; every file changes or none does; diffs recorded per file | OpenAI Codex (Apache-2.0, ported in `src/coding/patch/`) |
+| Hash-anchored reads | `read_file` shows `LINE:HASH|text` and a `[path#VERSION]` tag; an edit to a file that changed since it was read is refused | swift-coding-agent hashline |
+| Code search | Parallel .gitignore-aware walk (the `ignore` crate from ripgrep), regex per file, files ranked by BM25 with q-log RSJ IDF | swift-coding-agent ranker |
+| Repo map | tree-sitter tags (Rust, Python, JS, TS, TSX, Go) → reference graph + git co-change edges → personalized PageRank seeded by the query → best signatures within a token budget | Aider + swift-coding-agent |
+| Compiler errors | rustc, gcc/clang, Go, tsc, Python tracebacks: deduped root causes with a ±6-line code window, no extra read needed | swift-coding-agent |
+| Loop guard | The same failure twice in a row says so in the tool output | swift-coding-agent |
+| Parallel tools | Several read-only calls in one step run at the same time | Codex, Cognition SWE-grep |
+| Undo points | Before any step that can change files, the whole tree is saved under `refs/aos/<task>/<step>` with a private index | Codex, swift-coding-agent checkpoints |
+| Context never lost | Every event stays on disk. The model's view masks older tool output in batches of 8 (keeps prompt-cache hits), and past 80% of the window a checkpoint replaces the middle; `search_history` returns any earlier output word for word | SWE-agent masking, opencode, swift-coding-agent |
+| Prompt cache | Anthropic: top-level `cache_control` (automatic caching). OpenAI-format hosts cache stable prefixes by themselves | Anthropic docs |
+
+Nothing here is a hidden prompt: tool descriptions are one line each and visible in
+every recorded request, and a context checkpoint is recorded as `_first_message_as_sent`.
+
 ## What it does
 
 - **Tasks:** you give a prompt and a repository (git URL, or a folder on the server).
-  The model works with four tools: `bash`, `read_file`, `write_file` and
-  `system_state`, as root, in the task's folder, until it stops asking for tools.
+  The model works with `bash`, `read_file`, `apply_patch`, `write_file`, `search`,
+  `find_files`, `repo_map`, `search_history` and `system_state`, as root, in the
+  task's folder, until it stops asking for tools.
 - **Kernel process trace:** agenticd listens to the kernel's process connector
   (`NETLINK_CONNECTOR`, `CN_IDX_PROC`). Each `bash` call runs in its own process group,
   so every program it starts (pid, command line, working folder, exit code, run time)
@@ -253,7 +285,14 @@ Components are the official shadcn/ui ones (`dashboard/src/components/ui`).
 ```bash
 cargo build
 ./tests/e2e.sh
+./tests/coding_e2e.sh
+cargo test          # unit tests, including Codex's own apply_patch parser tests
 ```
+
+`tests/coding_e2e.sh` runs the `aos` CLI against the mock in a fresh git repo:
+three read-only tools in parallel, the repo map, a hash-anchored read, a patch,
+an undo point, a Python error with its code window, a history search, and
+`aos undo --all` putting the folder back exactly.
 
 `tests/e2e.sh` runs the daemon against `tests/mock_provider.py`, a scripted stand-in
 for both formats, and checks that tasks finish, that no system prompt is ever sent,
@@ -268,7 +307,16 @@ src/main.rs           daemon entry (listen address, state folder)
 src/web.rs            HTTP API, auth, live stream, panel
 src/agent.rs          task loop
 src/providers.rs      OpenAI and Anthropic formats
-src/tools.rs          bash, read_file, write_file, system_state
+src/tools.rs          the tools the model can call
+src/coding/patch/     apply_patch, ported from Codex (NOTICE, LICENSE-APACHE)
+src/coding/files.rs   hash-anchored reads and the stale-edit ledger
+src/coding/search.rs  parallel search, BM25 ranking, fuzzy file find
+src/coding/repomap.rs tree-sitter tags, PageRank, git co-change
+src/coding/diagnostics.rs  compiler and test error windows
+src/coding/guard.rs   loop guard
+src/coding/context.rs what the model is sent: masking and checkpoints
+src/coding/checkpoint.rs  undo points
+src/bin/aos.rs        the aos CLI
 src/proctrace.rs      kernel process connector (netlink)
 src/sysstate.rs       /proc and /sys sampler
 src/store.rs          state folder, task records, ordered event log

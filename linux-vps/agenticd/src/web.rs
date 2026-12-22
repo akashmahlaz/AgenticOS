@@ -231,6 +231,10 @@ struct ProviderInput {
     extra_body: Option<Value>,
     #[serde(default)]
     system: Option<String>,
+    #[serde(default)]
+    context_window: Option<u64>,
+    #[serde(default)]
+    prompt_cache: Option<bool>,
 }
 
 async fn put_provider(
@@ -272,6 +276,8 @@ async fn put_provider(
                 .unwrap_or_else(|| old.map(|o| o.headers).unwrap_or_default()),
             extra_body: input.extra_body.filter(|v| !v.is_null()),
             system: input.system.filter(|s| !s.trim().is_empty()),
+            context_window: input.context_window.filter(|w| *w >= 4_000),
+            prompt_cache: input.prompt_cache,
         };
         let v = p.view();
         map.insert(id, p);

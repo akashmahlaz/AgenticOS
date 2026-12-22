@@ -9,6 +9,7 @@
 //! A provider is only data (kind, base URL, key, headers, extra body fields), so
 //! a new or custom provider never needs a code change.
 
+use crate::coding::context::{self, ViewStats};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -45,6 +46,28 @@ pub struct Provider {
     /// Optional system prompt. Empty by default: AgenticOS adds no hidden prompt.
     #[serde(default)]
     pub system: Option<String>,
+    /// The model's context window in tokens. The context manager keeps each
+    /// request under 80% of it. Default: 200,000 for Anthropic, 128,000 otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// Ask the provider to cache the conversation prefix (Anthropic's
+    /// top-level `cache_control`). Default: on for api.anthropic.com, off for
+    /// other Anthropic-format hosts. OpenAI-format hosts cache by themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache: Option<bool>,
+}
+
+impl Provider {
+    pub fn window(&self) -> usize {
+        self.context_window.map(|w| w as usize).unwrap_or(match self.kind {
+            Kind::Anthropic => 200_000,
+            Kind::Openai => 128_000,
+        })
+    }
+
+    pub fn cache_on(&self) -> bool {
+        self.prompt_cache.unwrap_or_else(|| self.kind == Kind::Anthropic && self.base_url.contains("api.anthropic.com"))
+    }
 }
 
 /// What the API shows about a provider. Never contains the key or header values.
@@ -58,6 +81,8 @@ pub struct ProviderView {
     pub header_names: Vec<String>,
     pub extra_body: Option<Value>,
     pub system: Option<String>,
+    pub context_window: usize,
+    pub prompt_cache: bool,
 }
 
 impl Provider {
@@ -71,6 +96,8 @@ impl Provider {
             header_names: self.headers.keys().cloned().collect(),
             extra_body: self.extra_body.clone(),
             system: self.system.clone(),
+            context_window: self.window(),
+            prompt_cache: self.cache_on(),
         }
     }
 }
@@ -122,6 +149,8 @@ pub struct Turn {
     pub request: Value,
     /// The provider's reply, unchanged.
     pub response: Value,
+    /// What the context manager did to this request.
+    pub context: ViewStats,
 }
 
 /// One model conversation, kept in the provider's own wire format and only
@@ -199,7 +228,8 @@ impl Conversation {
     async fn step_openai(&mut self, http: &reqwest::Client, tools: &[ToolSpec]) -> Result<Turn> {
         let mut body = Map::new();
         body.insert("model".into(), json!(self.model));
-        body.insert("messages".into(), Value::Array(self.messages.clone()));
+        let (sent, stats) = context::view(Kind::Openai, &self.messages, self.provider.window());
+        body.insert("messages".into(), Value::Array(sent));
         if !tools.is_empty() {
             let t: Vec<Value> = tools
                 .iter()
@@ -223,7 +253,7 @@ impl Conversation {
         if let Some(k) = self.provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             headers.push(("authorization".to_string(), format!("Bearer {k}")));
         }
-        let request = self.request_view(&body);
+        let request = self.request_view(&body, &stats);
         let resp = self.post(http, &url, headers, Value::Object(body)).await?;
         let usage = resp.get("usage").cloned().unwrap_or(Value::Null);
 
@@ -264,7 +294,7 @@ impl Conversation {
         // which hosts such as DeepSeek require back on tool-call turns).
         self.messages.push(message);
         self.sent_upto = self.messages.len();
-        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp })
+        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp, context: stats })
     }
 
     async fn step_anthropic(&mut self, http: &reqwest::Client, tools: &[ToolSpec]) -> Result<Turn> {
@@ -274,7 +304,12 @@ impl Conversation {
         if let Some(s) = &self.system {
             body.insert("system".into(), json!(s));
         }
-        body.insert("messages".into(), Value::Array(self.messages.clone()));
+        let (sent, stats) = context::view(Kind::Anthropic, &self.messages, self.provider.window());
+        body.insert("messages".into(), Value::Array(sent));
+        if self.provider.cache_on() {
+            // Automatic prompt caching: the breakpoint moves forward with the conversation.
+            body.insert("cache_control".into(), json!({"type": "ephemeral"}));
+        }
         if !tools.is_empty() {
             let t: Vec<Value> = tools
                 .iter()
@@ -289,7 +324,7 @@ impl Conversation {
         if let Some(k) = self.provider.api_key.as_deref().filter(|k| !k.is_empty()) {
             headers.push(("x-api-key".to_string(), k.to_string()));
         }
-        let request = self.request_view(&body);
+        let request = self.request_view(&body, &stats);
         let resp = self.post(http, &url, headers, Value::Object(body)).await?;
         let usage = resp.get("usage").cloned().unwrap_or(Value::Null);
 
@@ -335,15 +370,29 @@ impl Conversation {
         // Append the content blocks unchanged (thinking blocks included).
         self.messages.push(json!({"role": "assistant", "content": content}));
         self.sent_upto = self.messages.len();
-        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp })
+        Ok(Turn { thinking, text, calls, stop, usage, request, response: resp, context: stats })
     }
 
     /// The request body to record: same fields, only the messages not shown before.
-    fn request_view(&mut self, body: &Map<String, Value>) -> Value {
+    /// When the context manager rewrote older messages, the record also keeps
+    /// the first message exactly as sent (it carries any checkpoint) and the
+    /// counts, so nothing the model was sent is hidden.
+    fn request_view(&mut self, body: &Map<String, Value>, stats: &ViewStats) -> Value {
         let mut v = body.clone();
+        let sent_first = body.get("messages").and_then(|m| {
+            m.as_array()?.iter().find(|x| x["role"] == "user").cloned()
+        });
         let new: Vec<Value> = self.messages[self.sent_upto..].to_vec();
         v.insert("messages".into(), Value::Array(new));
         v.insert("_earlier_messages".into(), json!(self.sent_upto));
+        if stats.masked + stats.superseded + stats.compacted_messages > 0 {
+            v.insert("_context".into(), json!(stats));
+            if stats.compacted_messages > 0
+                && let Some(f) = sent_first
+            {
+                v.insert("_first_message_as_sent".into(), f);
+            }
+        }
         self.sent_upto = self.messages.len();
         Value::Object(v)
     }

@@ -20,6 +20,7 @@ done
 cargo build --release --locked
 install -m 0755 target/release/agenticd /usr/local/bin/agenticd
 install -m 0755 target/release/agenticctl /usr/local/bin/agenticctl
+install -m 0755 target/release/aos /usr/local/bin/aos
 install -m 0644 packaging/agenticd.service /etc/systemd/system/agenticd.service
 
 systemctl daemon-reload
