@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgenticOS</title>
+<style>
+  :root {
+    --bg: #fafaf9; --card: #ffffff; --line: #e7e5e4; --text: #1c1917; --muted: #78716c;
+    --accent: #1c1917; --ok: #15803d; --bad: #b91c1c; --run: #1d4ed8; --radius: 12px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  header span { color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: 360px 1fr; gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 20px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; color: var(--text); }
+  textarea { resize: vertical; min-height: 72px; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid #d6d3d1; border-color: #a8a29e; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.quiet { background: #fff; color: var(--text); border-color: var(--line); }
+  button.danger { background: #fff; color: var(--bad); border-color: #fecaca; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  .list { display: flex; flex-direction: column; gap: 6px; }
+  .item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; justify-content: space-between; gap: 8px; align-items: center; cursor: pointer; }
+  .item:hover { background: #f5f5f4; }
+  .item.active { border-color: #a8a29e; background: #f5f5f4; }
+  .item small { color: var(--muted); display: block; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.done { color: var(--ok); border-color: #bbf7d0; }
+  .pill.failed, .pill.interrupted { color: var(--bad); border-color: #fecaca; }
+  .pill.running, .pill.queued { color: var(--run); border-color: #bfdbfe; }
+  .timeline { display: flex; flex-direction: column; gap: 8px; }
+  .ev { border-left: 2px solid var(--line); padding: 4px 0 4px 12px; }
+  .ev .meta { font-size: 11px; color: var(--muted); }
+  .ev pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #f5f5f4; padding: 8px; border-radius: 6px; max-height: 320px; overflow: auto; }
+  .ev.model { border-color: #a8a29e; }
+  .ev.tool { border-color: #93c5fd; }
+  .ev.err { border-color: #fca5a5; }
+  .ev.fin { border-color: #86efac; }
+  .muted { color: var(--muted); }
+  .hidden { display: none; }
+  #login { max-width: 380px; margin: 80px auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AgenticOS</h1>
+  <span id="ver">Linux engine</span>
+</header>
+
+<section id="login" class="hidden">
+  <h2>Sign in</h2>
+  <p class="muted">Paste the token from <code>sudo agenticctl token</code>.</p>
+  <input id="tok" type="password" autocomplete="off" placeholder="Token">
+  <div class="row"><button id="loginBtn">Open</button><span id="loginMsg" class="muted"></span></div>
+</section>
+
+<main id="app" class="hidden">
+  <div>
+    <section>
+      <h2>New task</h2>
+      <label>What to do</label>
+      <textarea id="tPrompt" placeholder="Fix the failing invoice test and open a PR"></textarea>
+      <label>Repository (git URL, or a folder path on this server)</label>
+      <input id="tRepo" placeholder="https://github.com/owner/repo">
+      <label>Provider</label>
+      <select id="tProvider"></select>
+      <label>Model (blank uses the provider's default)</label>
+      <input id="tModel">
+      <div class="row"><button id="runBtn">Start</button><span id="runMsg" class="muted"></span></div>
+    </section>
+
+    <section>
+      <h2>Providers</h2>
+      <div id="provList" class="list"></div>
+      <label>Start from</label>
+      <select id="preset">
+        <option value="">Custom OpenAI-compatible</option>
+        <option value="custom-anthropic">Custom Anthropic-compatible</option>
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="ollama">Ollama on this server</option>
+      </select>
+      <label>Name (a-z, 0-9, - or _)</label>
+      <input id="pId">
+      <label>Format</label>
+      <select id="pKind"><option value="openai">OpenAI Chat Completions</option><option value="anthropic">Anthropic Messages</option></select>
+      <label>Base URL</label>
+      <input id="pUrl">
+      <label>API key (blank keeps the saved one)</label>
+      <input id="pKey" type="password" autocomplete="off">
+      <label>Default model</label>
+      <input id="pModel">
+      <label>Extra headers (JSON object, optional)</label>
+      <input id="pHeaders" placeholder='{"HTTP-Referer": "https://example.com"}'>
+      <label>Extra body fields (JSON object, optional)</label>
+      <input id="pExtra" placeholder='{"max_completion_tokens": 32000}'>
+      <label>System prompt (optional, empty by default)</label>
+      <textarea id="pSystem" placeholder="Nothing is sent unless you write something here"></textarea>
+      <div class="row"><button id="saveProv">Save provider</button><span id="provMsg" class="muted"></span></div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <h2>Tasks</h2>
+      <div id="taskList" class="list"></div>
+    </section>
+    <section>
+      <div class="row" style="justify-content: space-between; margin: 0 0 12px;">
+        <h2 id="liveTitle" style="margin: 0;">Live steps</h2>
+        <button id="cancelBtn" class="danger hidden">Stop task</button>
+      </div>
+      <div id="timeline" class="timeline"><p class="muted">Pick a task to see every step as it happens.</p></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const presets = {
+  "": { kind: "openai", url: "" },
+  "custom-anthropic": { kind: "anthropic", url: "" },
+  openai: { kind: "openai", url: "https://api.openai.com/v1", id: "openai" },
+  anthropic: { kind: "anthropic", url: "https://api.anthropic.com/v1", id: "anthropic" },
+  ollama: { kind: "openai", url: "http://127.0.0.1:11434/v1", id: "ollama" },
+};
+let currentTask = null, source = null;
+
+async function api(method, path, body) {
+  const r = await fetch(path, {
+    method, credentials: "same-origin",
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { showLogin(); throw new Error("Sign in again"); }
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  return data;
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const k of kids) n.append(k instanceof Node ? k : document.createTextNode(String(k ?? "")));
+  return n;
+}
+
+function showLogin() { $("app").classList.add("hidden"); $("login").classList.remove("hidden"); }
+function showApp() { $("login").classList.add("hidden"); $("app").classList.remove("hidden"); }
+
+$("loginBtn").onclick = async () => {
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: $("tok").value }) });
+    if (!r.ok) throw new Error("That token didn't match");
+    $("tok").value = ""; await boot();
+  } catch (e) { $("loginMsg").textContent = e.message; }
+};
+
+$("preset").onchange = () => {
+  const p = presets[$("preset").value];
+  $("pKind").value = p.kind; $("pUrl").value = p.url; if (p.id) $("pId").value = p.id;
+};
+
+function parseObj(v, what) {
+  if (!v.trim()) return undefined;
+  const o = JSON.parse(v);
+  if (typeof o !== "object" || Array.isArray(o) || o === null) throw new Error(what + " must be a JSON object");
+  return o;
+}
+
+$("saveProv").onclick = async () => {
+  try {
+    const id = $("pId").value.trim();
+    const body = {
+      kind: $("pKind").value, base_url: $("pUrl").value.trim(),
+      api_key: $("pKey").value || undefined, default_model: $("pModel").value.trim() || undefined,
+      headers: parseObj($("pHeaders").value, "Extra headers"),
+      extra_body: parseObj($("pExtra").value, "Extra body fields"),
+      system: $("pSystem").value || undefined,
+    };
+    await api("PUT", "/api/providers/" + encodeURIComponent(id), body);
+    $("pKey").value = ""; $("provMsg").textContent = "Saved " + id;
+    await loadProviders();
+  } catch (e) { $("provMsg").textContent = e.message; }
+};
+
+async function loadProviders() {
+  const list = await api("GET", "/api/providers");
+  $("provList").replaceChildren(...(list.length ? list.map((p) => el("div", { class: "item", onclick: () => fillProvider(p) },
+    el("div", {}, p.id, el("small", {}, p.kind + " · " + p.base_url + (p.default_model ? " · " + p.default_model : ""))),
+    el("span", { class: "pill" }, p.has_key ? "key saved" : "no key"),
+    el("button", { class: "quiet", onclick: async (ev) => { ev.stopPropagation(); if (confirm("Remove " + p.id + "?")) { await api("DELETE", "/api/providers/" + p.id); loadProviders(); } } }, "Remove"),
+  )) : [el("p", { class: "muted" }, "No providers yet. Add one below.")]));
+  $("tProvider").replaceChildren(...list.map((p) => el("option", { value: p.id }, p.id)));
+}
+
+function fillProvider(p) {
+  $("pId").value = p.id; $("pKind").value = p.kind; $("pUrl").value = p.base_url; $("pKey").value = "";
+  $("pModel").value = p.default_model || ""; $("pHeaders").value = "";
+  $("pExtra").value = p.extra_body ? JSON.stringify(p.extra_body) : ""; $("pSystem").value = p.system || "";
+  $("provMsg").textContent = p.header_names.length ? "Saved headers: " + p.header_names.join(", ") + " (leave blank to keep)" : "";
+}
+
+$("runBtn").onclick = async () => {
+  try {
+    const t = await api("POST", "/api/tasks", {
+      prompt: $("tPrompt").value, repo: $("tRepo").value.trim(),
+      provider: $("tProvider").value, model: $("tModel").value.trim() || undefined,
+    });
+    $("runMsg").textContent = ""; await loadTasks(); openTask(t);
+  } catch (e) { $("runMsg").textContent = e.message; }
+};
+
+async function loadTasks() {
+  const list = await api("GET", "/api/tasks");
+  $("taskList").replaceChildren(...(list.length ? list.slice(0, 50).map((t) => el("div", { class: "item" + (currentTask && currentTask.id === t.id ? " active" : ""), onclick: () => openTask(t) },
+    el("div", {}, t.prompt.slice(0, 90), el("small", {}, new Date(t.created_ms).toLocaleString() + " · " + t.provider + " / " + t.model)),
+    el("span", { class: "pill " + t.status }, t.status),
+  )) : [el("p", { class: "muted" }, "No tasks yet.")]));
+}
+
+function openTask(t) {
+  currentTask = t;
+  if (source) source.close();
+  $("timeline").replaceChildren();
+  $("liveTitle").textContent = "Live steps · " + t.prompt.slice(0, 50);
+  $("cancelBtn").classList.toggle("hidden", !(t.status === "running" || t.status === "queued"));
+  source = new EventSource("/api/tasks/" + t.id + "/stream");
+  for (const kind of ["task.started", "workspace.ready", "model.request", "model.response", "tool.started", "tool.finished", "task.error", "task.finished"]) {
+    source.addEventListener(kind, (m) => addEvent(JSON.parse(m.data)));
+  }
+  loadTasks();
+}
+
+$("cancelBtn").onclick = async () => { if (currentTask) { try { await api("POST", "/api/tasks/" + currentTask.id + "/cancel"); } catch (e) { alert(e.message); } } };
+
+function pre(text) { return el("pre", {}, text); }
+
+function addEvent(ev) {
+  const d = ev.data, time = new Date(ev.ts_ms).toLocaleTimeString();
+  let node;
+  switch (ev.kind) {
+    case "task.started":
+      node = el("div", { class: "ev" }, el("div", { class: "meta" }, time + " · started on " + d.provider + " / " + d.model + (d.system_prompt ? " · with a system prompt" : " · no system prompt")), pre(d.prompt)); break;
+    case "workspace.ready":
+      node = el("div", { class: "ev" }, el("div", { class: "meta" }, time + " · working in " + d.path)); break;
+    case "model.request":
+      node = el("div", { class: "ev model" }, el("div", { class: "meta" }, time + " · step " + d.step + " · asking the model")); break;
+    case "model.response":
+      if (!d.text) return;
+      node = el("div", { class: "ev model" }, el("div", { class: "meta" }, time + " · step " + d.step + " · model"), pre(d.text)); break;
+    case "tool.started": {
+      const inp = d.input || {};
+      node = el("div", { class: "ev tool" }, el("div", { class: "meta" }, time + " · " + d.name), pre(inp.command || inp.path || JSON.stringify(inp))); break;
+    }
+    case "tool.finished":
+      node = el("div", { class: "ev tool" + (d.is_error ? " err" : "") }, el("div", { class: "meta" }, time + " · " + d.name + (d.is_error ? " · error" : " · ok")), pre(d.output)); break;
+    case "task.error":
+      node = el("div", { class: "ev err" }, el("div", { class: "meta" }, time + " · error"), pre(d.message)); break;
+    case "task.finished":
+      node = el("div", { class: "ev fin" + (d.status === "done" ? "" : " err") }, el("div", { class: "meta" }, time + " · " + d.status), pre(d.result || ""));
+      $("cancelBtn").classList.add("hidden"); if (source) source.close(); loadTasks(); break;
+    default: return;
+  }
+  $("timeline").append(node);
+  node.scrollIntoView({ block: "nearest" });
+}
+
+async function boot() {
+  try {
+    const h = await (await fetch("/api/health")).json();
+    $("ver").textContent = "Linux engine " + h.version;
+    await loadProviders(); await loadTasks(); showApp();
+  } catch (e) { showLogin(); }
+}
+setInterval(() => { if (!$("app").classList.contains("hidden")) loadTasks().catch(() => {}); }, 5000);
+boot();
+</script>
+</body>
+</html>
