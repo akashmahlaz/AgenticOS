@@ -78,8 +78,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  health: () => call<{ ok: boolean; version: string }>("GET", "/api/health"),
-  login: (token: string) => call<{ ok: boolean }>("POST", "/api/login", { token }),
+  health: () => call<{ ok: boolean; version: string; password_login: boolean }>("GET", "/api/health"),
+  login: (username: string, password: string) => call<{ ok: boolean }>("POST", "/api/login", { username, password }),
+  loginToken: (token: string) => call<{ ok: boolean }>("POST", "/api/login", { token }),
+  logout: () => call<{ ok: boolean }>("POST", "/api/logout"),
+  me: () => call<{ username: string | null }>("GET", "/api/me"),
   providers: () => call<Provider[]>("GET", "/api/providers"),
   saveProvider: (id: string, body: Record<string, unknown>) =>
     call<Provider>("PUT", `/api/providers/${encodeURIComponent(id)}`, body),

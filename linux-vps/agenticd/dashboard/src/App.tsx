@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Cpu, Plus, Settings2 } from "lucide-react"
+import { Cpu, LogOut, Plus, Settings2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
@@ -14,6 +14,8 @@ import { ago } from "@/lib/timeline"
 export default function App() {
   const [state, setState] = useState<"loading" | "login" | "ready">("loading")
   const [version, setVersion] = useState("")
+  const [passwordLogin, setPasswordLogin] = useState(false)
+  const [user, setUser] = useState<string | null>(null)
   const [tasks, setTasks] = useState<Task[]>([])
   const [providers, setProviders] = useState<Provider[]>([])
   const [current, setCurrent] = useState<string | null>(null)
@@ -25,21 +27,30 @@ export default function App() {
       const [t, p] = await Promise.all([api.tasks(), api.providers()])
       setTasks(t)
       setProviders(p)
-      setState("ready")
+      setState((prev) => {
+        if (prev !== "ready") api.me().then((m) => setUser(m.username)).catch(() => {})
+        return "ready"
+      })
     } catch (e) {
       if (e instanceof Unauthorized) setState("login")
     }
   }, [])
 
   useEffect(() => {
-    api.health().then((h) => setVersion(h.version)).catch(() => {})
+    api
+      .health()
+      .then((h) => {
+        setVersion(h.version)
+        setPasswordLogin(h.password_login)
+      })
+      .catch(() => {})
     refresh()
     const id = setInterval(refresh, 4000)
     return () => clearInterval(id)
   }, [refresh])
 
   if (state === "loading") return null
-  if (state === "login") return <Login onDone={refresh} />
+  if (state === "login") return <Login onDone={refresh} passwordLogin={passwordLogin} />
 
   const task = tasks.find((t) => t.id === current)
   return (
@@ -77,6 +88,19 @@ export default function App() {
             ))}
           </div>
         </ScrollArea>
+        <div className="flex items-center justify-between border-t px-4 py-3 text-xs text-muted-foreground">
+          <span className="truncate">{user ? `Signed in as ${user}` : ""}</span>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={async () => {
+              await api.logout().catch(() => {})
+              setState("login")
+            }}
+          >
+            <LogOut /> Sign out
+          </Button>
+        </div>
       </aside>
 
       <main className="min-h-0 overflow-y-auto" data-feed-scroll>
@@ -124,16 +148,26 @@ export default function App() {
   )
 }
 
-function Login({ onDone }: { onDone: () => void }) {
+function Login({ onDone, passwordLogin }: { onDone: () => void; passwordLogin: boolean }) {
+  const [useToken, setUseToken] = useState(!passwordLogin)
+  const [username, setUsername] = useState("")
+  const [password, setPassword] = useState("")
   const [token, setToken] = useState("")
   const [msg, setMsg] = useState("")
+  useEffect(() => setUseToken(!passwordLogin), [passwordLogin])
   return (
     <div className="flex h-screen items-center justify-center bg-muted/30 p-6">
       <Card className="w-full max-w-sm shadow-none">
         <CardHeader>
           <CardTitle>AgenticOS</CardTitle>
           <CardDescription>
-            Paste the token from <code className="font-mono">sudo agenticctl token</code>.
+            {useToken ? (
+              <>
+                Paste the token from <code className="font-mono">sudo agenticctl token</code>.
+              </>
+            ) : (
+              "Sign in to your engine."
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -142,18 +176,39 @@ function Login({ onDone }: { onDone: () => void }) {
             onSubmit={async (e) => {
               e.preventDefault()
               try {
-                await api.login(token.trim())
+                if (useToken) await api.loginToken(token.trim())
+                else await api.login(username.trim(), password)
+                setPassword("")
+                setToken("")
                 onDone()
-              } catch {
-                setMsg("That token didn't match.")
+              } catch (err) {
+                setMsg((err as Error).message)
               }
             }}
           >
-            <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Token" />
+            {useToken ? (
+              <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Admin token" />
+            ) : (
+              <>
+                <Input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" />
+                <Input
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                />
+              </>
+            )}
             {msg && <p className="text-xs text-destructive">{msg}</p>}
-            <Button type="submit" disabled={!token.trim()}>
-              Open dashboard
+            <Button type="submit" disabled={useToken ? !token.trim() : !username.trim() || !password}>
+              Sign in
             </Button>
+            {passwordLogin && (
+              <Button type="button" variant="link" size="sm" onClick={() => setUseToken(!useToken)}>
+                {useToken ? "Use username and password" : "Use the admin token instead"}
+              </Button>
+            )}
           </form>
         </CardContent>
       </Card>

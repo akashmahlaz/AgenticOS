@@ -30,6 +30,9 @@ enum Cmd {
     /// Run and watch tasks.
     #[command(subcommand)]
     Task(TaskCmd),
+    /// Manage dashboard sign-in users.
+    #[command(subcommand)]
+    User(UserCmd),
     /// Print the web panel token.
     Token,
 }
@@ -71,6 +74,21 @@ enum ProviderCmd {
     },
     /// Remove a provider.
     Rm { id: String },
+}
+
+#[derive(Subcommand)]
+enum UserCmd {
+    /// List users who can sign in to the dashboard.
+    List,
+    /// Add a user or change their password. Asks for it, or reads it from stdin.
+    Set {
+        name: String,
+        /// Read the password from stdin instead of asking (for scripts).
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Remove a user.
+    Rm { name: String },
 }
 
 #[derive(Subcommand)]
@@ -220,6 +238,32 @@ async fn main() -> Result<()> {
                 follow(&c, &id, true).await?;
             }
         }
+        Cmd::User(UserCmd::List) => {
+            let v = c.call(reqwest::Method::GET, "/api/users", None).await?;
+            for u in v["users"].as_array().into_iter().flatten() {
+                println!("{}", u.as_str().unwrap_or(""));
+            }
+        }
+        Cmd::User(UserCmd::Set { name, password_stdin }) => {
+            let password = if password_stdin {
+                let mut p = String::new();
+                std::io::stdin().read_line(&mut p)?;
+                p.trim_end_matches(['\n', '\r']).to_string()
+            } else {
+                let p1 = ask_hidden("New password: ")?;
+                let p2 = ask_hidden("Repeat it: ")?;
+                if p1 != p2 {
+                    bail!("the two passwords don't match");
+                }
+                p1
+            };
+            c.call(reqwest::Method::PUT, &format!("/api/users/{name}"), Some(json!({"password": password}))).await?;
+            println!("{name} can now sign in to the dashboard");
+        }
+        Cmd::User(UserCmd::Rm { name }) => {
+            c.call(reqwest::Method::DELETE, &format!("/api/users/{name}"), None).await?;
+            println!("removed {name}");
+        }
         Cmd::Task(TaskCmd::List) => {
             let list = c.call(reqwest::Method::GET, "/api/tasks", None).await?;
             for t in list.as_array().into_iter().flatten() {
@@ -299,4 +343,27 @@ fn print_event(ev: &Value) {
         "task.finished" => println!("#{seq} done   {}: {}", d["status"].as_str().unwrap_or(""), short(s(d, "result"), 600)),
         other => println!("#{seq} {other}"),
     }
+}
+
+/// Read a line from the terminal without echoing it.
+fn ask_hidden(prompt: &str) -> Result<String> {
+    use std::io::Write;
+    eprint!("{prompt}");
+    std::io::stderr().flush()?;
+    let fd = libc::STDIN_FILENO;
+    let mut old: libc::termios = unsafe { std::mem::zeroed() };
+    let tty = unsafe { libc::tcgetattr(fd, &mut old) } == 0;
+    if tty {
+        let mut quiet = old;
+        quiet.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
+    }
+    let mut line = String::new();
+    let res = std::io::stdin().read_line(&mut line);
+    if tty {
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &old) };
+        eprintln!();
+    }
+    res?;
+    Ok(line.trim_end_matches(['\n', '\r']).to_string())
 }

@@ -53,7 +53,8 @@ async fn main() -> Result<()> {
         }
     });
 
-    let app = web::router(web::AppState { store: store.clone(), eng, trace_note });
+    let auth = Arc::new(agenticd::auth::Auth::open(std::path::Path::new(&args.state))?);
+    let app = web::router(web::AppState { store: store.clone(), auth, eng, trace_note });
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .with_context(|| format!("bind {}", args.listen))?;
@@ -64,6 +65,6 @@ async fn main() -> Result<()> {
         args.state,
         args.state
     );
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await?;
     Ok(())
 }
