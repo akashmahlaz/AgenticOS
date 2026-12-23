@@ -45,7 +45,7 @@ jobs:
       - name: Check out this repository
         run: |
           git init -q .
-          git -c http.extraheader="AUTHORIZATION: bearer $GH_TOKEN" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: Set up SSH
         run: bash ops/ai-agent/ssh-setup.sh
@@ -74,7 +74,7 @@ jobs:
       - name: Check out this repository and the app
         run: |
           git init -q .
-          git -c http.extraheader="AUTHORIZATION: bearer $GH_TOKEN" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
           # The app repository is public, so no token is needed for it.
           git init -q app
