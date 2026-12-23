@@ -2,7 +2,7 @@
 # engine, next to it: its own service on 127.0.0.1:8090 with its own Postgres
 # database, served on https://ai-agent.<your zone> through the existing
 # AgenticOS Cloudflare Tunnel. Uses this repository's existing secrets.
-# Run it from the Actions tab (Run workflow) and pick the AI-Agent branch.
+# Run it from the Actions tab (Run workflow); it deploys AI-Agent main by default.
 name: Deploy AI-Agent preview
 
 on:
@@ -10,7 +10,7 @@ on:
     inputs:
       ref:
         description: AI-Agent branch, tag or commit to deploy
-        default: rebuild/fast-rust-tanstack-spa
+        default: main
       host:
         description: Hostname to serve on (empty means ai-agent.<your zone>)
         default: ""
