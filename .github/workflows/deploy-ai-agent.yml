@@ -70,6 +70,9 @@ jobs:
       ROUTE_HOST: ${{ inputs.host }}
       APP_REF: ${{ inputs.ref }}
       GH_TOKEN: ${{ github.token }}
+      # Optional GitHub App (or OAuth app) for the Connect GitHub button.
+      OPERON_GITHUB_CLIENT_ID: ${{ secrets.OPERON_GITHUB_CLIENT_ID }}
+      OPERON_GITHUB_CLIENT_SECRET: ${{ secrets.OPERON_GITHUB_CLIENT_SECRET }}
     steps:
       - name: Check out this repository and the app
         run: |
@@ -111,6 +114,11 @@ jobs:
       - name: Route the hostname through the tunnel
         id: route
         run: echo "host=$(bash ops/ai-agent/cloudflare-route.sh)" >> "$GITHUB_OUTPUT"
+      - name: Pass the GitHub App credentials to the VM
+        if: env.OPERON_GITHUB_CLIENT_ID != '' && env.OPERON_GITHUB_CLIENT_SECRET != ''
+        run: |
+          printf 'GITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\n' "$OPERON_GITHUB_CLIENT_ID" "$OPERON_GITHUB_CLIENT_SECRET" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/operon && $SUDO tee /etc/operon/github.env >/dev/null && $SUDO chmod 0640 /etc/operon/github.env && ($SUDO chgrp operon /etc/operon/github.env 2>/dev/null || true)"
       - name: Install or update on the VM
         run: |
           scp -q operon.tgz vm:/tmp/operon.tgz

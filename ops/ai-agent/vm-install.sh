@@ -80,6 +80,9 @@ User=operon
 Group=operon
 EnvironmentFile=$ENV_FILE
 EnvironmentFile=/etc/operon/deploy.env
+# Optional: GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET for the Connect GitHub
+# button, written by the deploy workflow when those secrets are set.
+EnvironmentFile=-/etc/operon/github.env
 WorkingDirectory=$DATA
 ExecStart=$APP/server
 Restart=on-failure
