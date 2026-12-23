@@ -12,9 +12,12 @@ DATA=/var/lib/operon
 ENV_FILE=/etc/operon/operon.env
 
 export DEBIAN_FRONTEND=noninteractive
-if ! command -v psql >/dev/null || ! command -v pg_lsclusters >/dev/null; then
+# postgresql for data, git to clone and push repos, bubblewrap to sandbox
+# the agent's shell commands.
+if ! command -v psql >/dev/null || ! command -v pg_lsclusters >/dev/null \
+  || ! command -v git >/dev/null || ! command -v bwrap >/dev/null; then
   apt-get update -q
-  apt-get install -yq postgresql
+  apt-get install -yq postgresql git bubblewrap
 fi
 systemctl enable --now postgresql >/dev/null
 
@@ -86,6 +89,10 @@ ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=$DATA
 MemoryMax=1G
+# Agent commands run as child processes in the sandbox. Cap how many there
+# can be, and keep the server itself last in line if memory runs out.
+TasksMax=512
+OOMScoreAdjust=-500
 
 [Install]
 WantedBy=multi-user.target
@@ -97,6 +104,7 @@ systemctl restart operon.service
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null; then
     echo "operon answers on 127.0.0.1:$PORT"
+    echo "readiness: $(curl -fsS "http://127.0.0.1:$PORT/readyz" || echo unavailable)"
     rm -rf "$APP.old" "$TARBALL"
     exit 0
   fi
