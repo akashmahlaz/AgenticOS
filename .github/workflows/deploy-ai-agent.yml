@@ -25,6 +25,9 @@ permissions:
 env:
   APP_REPO: akashmahlaz/AI-Agent
 
+# Only shell steps: this repository allows no actions from outside
+# akashmahlaz, so checkout, Node and the hand-off between jobs are done by
+# hand instead of with actions/*.
 jobs:
   vm:
     name: Check the VM
@@ -37,60 +40,24 @@ jobs:
       VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
       VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
       VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out this repository
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: bearer $GH_TOKEN" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - name: Set up SSH
         run: bash ops/ai-agent/ssh-setup.sh
       - name: Read the VM's CPU type
         id: arch
         run: echo "arch=$(ssh vm uname -m)" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: Build
+  deploy:
+    name: Build and deploy
     needs: vm
     # Build on the same CPU type as the VM, so the binary runs there as is.
     runs-on: ${{ needs.vm.outputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ env.APP_REPO }}
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Build the web app
-        working-directory: web
-        env:
-          # Same origin as the API, so the app calls relative paths.
-          VITE_API_URL: ""
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server
-      - name: Build the server
-        working-directory: server
-        run: cargo build --release --locked
-      - name: Package
-        run: |
-          mkdir -p pkg
-          cp server/target/release/server pkg/server
-          cp -r web/dist/client pkg/web
-          tar -czf operon.tgz -C pkg .
-          ls -la operon.tgz
-      - uses: actions/upload-artifact@v7
-        with:
-          name: operon
-          path: operon.tgz
-          retention-days: 3
-
-  deploy:
-    name: Deploy
-    needs: build
-    runs-on: ubuntu-latest
     env:
       VM_HOST: ${{ secrets.VM_HOST }}
       VM_USER: ${{ secrets.VM_USER }}
@@ -101,11 +68,44 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
       ROUTE_HOST: ${{ inputs.host }}
+      APP_REF: ${{ inputs.ref }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: operon
+      - name: Check out this repository and the app
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: bearer $GH_TOKEN" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          # The app repository is public, so no token is needed for it.
+          git init -q app
+          git -C app fetch -q --depth 1 "https://github.com/$APP_REPO.git" "$APP_REF"
+          git -C app checkout -q FETCH_HEAD
+          git -C app log --oneline -1
+      - name: Use Node 22 from the runner's tool cache
+        run: |
+          dir=$(ls -d /opt/hostedtoolcache/node/22.*/*/ 2>/dev/null | sort -V | tail -1)
+          if [ -n "$dir" ]; then echo "${dir}bin" >> "$GITHUB_PATH"; fi
+      - name: Build the web app
+        working-directory: app/web
+        env:
+          # Same origin as the API, so the app calls relative paths.
+          VITE_API_URL: ""
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build the server
+        working-directory: app/server
+        run: |
+          cargo --version
+          cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p pkg
+          cp app/server/target/release/server pkg/server
+          cp -r app/web/dist/client pkg/web
+          tar -czf operon.tgz -C pkg .
+          ls -la operon.tgz
       - name: Set up SSH
         run: bash ops/ai-agent/ssh-setup.sh
       - name: Route the hostname through the tunnel
