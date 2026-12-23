@@ -40,9 +40,12 @@ else
   echo "Using tunnel $NAME" >&2
 fi
 
-# 2. Route the hostname to the local dashboard, with the required catch-all last.
-cf PUT "/accounts/$CLOUDFLARE_ACCOUNT_ID/cfd_tunnel/$TUNNEL_ID/configurations" "$(jq -nc --arg h "$AGENTICOS_DOMAIN" --arg s "http://localhost:$PORT" \
-  '{config: {ingress: [{hostname: $h, service: $s, originRequest: {}}, {service: "http_status:404"}]}}')" >/dev/null
+# 2. Route the hostname to the local dashboard, keep any other hostnames this
+#    tunnel serves (for example the AI-Agent preview), and the catch-all last.
+CURRENT=$(cf GET "/accounts/$CLOUDFLARE_ACCOUNT_ID/cfd_tunnel/$TUNNEL_ID/configurations")
+cf PUT "/accounts/$CLOUDFLARE_ACCOUNT_ID/cfd_tunnel/$TUNNEL_ID/configurations" "$(jq -c --arg h "$AGENTICOS_DOMAIN" --arg s "http://localhost:$PORT" '
+  [.result.config.ingress // [] | .[] | select(.hostname != null and .hostname != $h)] as $keep
+  | {config: {ingress: ([{hostname: $h, service: $s, originRequest: {}}] + $keep + [{service: "http_status:404"}])}}' <<<"$CURRENT")" >/dev/null
 
 # 3. Point the hostname at the tunnel (proxied CNAME).
 TARGET="$TUNNEL_ID.cfargotunnel.com"
