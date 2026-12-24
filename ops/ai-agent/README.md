@@ -17,20 +17,25 @@ secrets the Linux engine deploy already has. Shell tools in the app stay off
 Remove it: `sudo systemctl disable --now operon && sudo rm -rf /opt/operon /etc/operon /var/lib/operon`
 and delete the `ai-agent` DNS record and tunnel hostname in Cloudflare.
 
-## Connect GitHub button (optional)
+## Connect GitHub button (GitHub App)
 
-Without these secrets the chat's Connect GitHub button asks for a pasted
-token. With them it sends people to GitHub to approve access instead.
+The chat's Connect GitHub button installs your GitHub App on the
+repositories a user picks. Until the five secrets below are set, it says
+the app isn't set up.
 
 1. GitHub > Settings > Developer settings > GitHub Apps > New GitHub App.
-2. Homepage URL: the preview address. Callback URL:
-   `https://<preview host>/auth/oauth/github/callback`.
-3. Untick "Expire user authorization tokens" (the server does not refresh
-   tokens yet). Untick webhook "Active".
+2. Name it (for example Operon), Homepage URL: the preview address.
+   Callback URL: `https://<preview host>/auth/oauth/github/callback`.
+3. Tick "Request user authorization (OAuth) during installation". Untick
+   webhook "Active".
 4. Repository permissions: Contents read and write, Pull requests read and
    write (Metadata read-only is added for you).
-5. Create the app, install it on the repos you want, then on the app's page
-   copy the Client ID and generate a client secret.
-6. In this repository: Settings > Secrets and variables > Actions, add
-   `OPERON_GITHUB_CLIENT_ID` and `OPERON_GITHUB_CLIENT_SECRET`, then run
+5. Where can it be installed: "Any account" if other people will sign up.
+6. Create it. On its page note the App ID and the name in its public URL
+   (github.com/apps/<slug>), copy the Client ID, generate a client secret,
+   and generate a private key (a .pem file downloads).
+7. In this repository: Settings > Secrets and variables > Actions, add
+   `OPERON_GITHUB_APP_ID`, `OPERON_GITHUB_APP_SLUG`,
+   `OPERON_GITHUB_CLIENT_ID`, `OPERON_GITHUB_CLIENT_SECRET`, and
+   `OPERON_GITHUB_APP_PRIVATE_KEY` (paste the whole .pem file), then run
    "Deploy AI-Agent preview" again.
