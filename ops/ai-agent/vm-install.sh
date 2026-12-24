@@ -119,6 +119,9 @@ WorkingDirectory=$DATA
 ExecStart=$APP/server
 Restart=on-failure
 RestartSec=2
+# A stop waits up to 150 s for running replies to finish (the server exits
+# by itself after 160 s), so give it longer than that.
+TimeoutStopSec=180
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
