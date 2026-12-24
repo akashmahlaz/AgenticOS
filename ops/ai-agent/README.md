@@ -19,9 +19,15 @@ and delete the `ai-agent` DNS record and tunnel hostname in Cloudflare.
 
 ## Connect GitHub button (GitHub App)
 
-The chat's Connect GitHub button installs your GitHub App on the
-repositories a user picks. Until the five secrets below are set, it says
-the app isn't set up.
+The installer reuses the GitHub App that aos made on this VM (its
+`/var/lib/agenticos/github.json`), so there is nothing to create. That app
+needs one addition on GitHub for sign-in: on the app's settings page add the
+Callback URL `https://<preview host>/auth/oauth/github/callback`. To let other
+people install it, use "Make public" under the app's Advanced settings.
+
+To use a separate app instead, set the five secrets below; they win over
+the aos app.
+
 
 1. GitHub > Settings > Developer settings > GitHub Apps > New GitHub App.
 2. Name it (for example Operon), Homepage URL: the preview address.

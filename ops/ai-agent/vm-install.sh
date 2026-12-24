@@ -62,6 +62,38 @@ RUST_LOG=info
 ENV
 chgrp operon /etc/operon/deploy.env && chmod 0640 /etc/operon/deploy.env
 
+# The Connect GitHub button reuses the GitHub App that aos (agenticd) already
+# made on this VM, unless the deploy passed an app of its own. Refreshed on
+# every deploy, so reconnecting GitHub in aos carries over.
+GH_ENV=/etc/operon/github.env
+AOS_GH=/var/lib/agenticos/github.json
+if [[ ! -s "$GH_ENV" ]] || head -1 "$GH_ENV" | grep -q '^# from aos'; then
+  if [[ -f "$AOS_GH" ]] && python3 - "$AOS_GH" "$GH_ENV" <<'PY'
+import base64, json, os, sys
+app = (json.load(open(sys.argv[1])) or {}).get("app") or {}
+need = ("id", "slug", "client_id", "client_secret", "pem")
+if not all(app.get(k) for k in need):
+    sys.exit(1)
+old = os.umask(0o027)
+with open(sys.argv[2], "w") as f:
+    f.write("# from aos (/var/lib/agenticos/github.json)\n")
+    f.write(f"OPERON_GITHUB_APP_ID={app['id']}\n")
+    f.write(f"OPERON_GITHUB_APP_SLUG={app['slug']}\n")
+    f.write("OPERON_GITHUB_APP_PRIVATE_KEY=" + base64.b64encode(app["pem"].encode()).decode() + "\n")
+    f.write(f"GITHUB_CLIENT_ID={app['client_id']}\n")
+    f.write(f"GITHUB_CLIENT_SECRET={app['client_secret']}\n")
+os.umask(old)
+print("GitHub App: reusing aos app", app["slug"])
+PY
+  then
+    chgrp operon "$GH_ENV" && chmod 0640 "$GH_ENV"
+  else
+    echo "GitHub App: none found in aos (connect GitHub in aos first, or set the OPERON_GITHUB_* secrets)"
+  fi
+else
+  echo "GitHub App: using the one the deploy passed"
+fi
+
 # Unpack into a fresh folder, then swap, so a failed unpack leaves the old build.
 NEW=$(mktemp -d /opt/operon.new.XXXXXX)
 tar -xzf "$TARBALL" -C "$NEW"
@@ -80,8 +112,8 @@ User=operon
 Group=operon
 EnvironmentFile=$ENV_FILE
 EnvironmentFile=/etc/operon/deploy.env
-# Optional: GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET for the Connect GitHub
-# button, written by the deploy workflow when those secrets are set.
+# The GitHub App for the Connect GitHub button: aos's app on this VM, or
+# the one the deploy workflow passed.
 EnvironmentFile=-/etc/operon/github.env
 WorkingDirectory=$DATA
 ExecStart=$APP/server

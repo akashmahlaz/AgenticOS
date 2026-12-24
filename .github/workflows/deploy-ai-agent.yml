@@ -129,6 +129,9 @@ jobs:
         run: |
           scp -q operon.tgz vm:/tmp/operon.tgz
           ssh vm "$SUDO bash -s -- /tmp/operon.tgz https://${{ steps.route.outputs.host }}" < ops/ai-agent/vm-install.sh
+      - name: Measure size, memory and speed on the VM
+        continue-on-error: true
+        run: ssh vm "$SUDO bash -s" < ops/ai-agent/measure.sh | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check it answers
         run: |
           URL="https://${{ steps.route.outputs.host }}"
