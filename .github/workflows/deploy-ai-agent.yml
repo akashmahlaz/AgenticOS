@@ -76,6 +76,10 @@ jobs:
       OPERON_GITHUB_APP_PRIVATE_KEY: ${{ secrets.OPERON_GITHUB_APP_PRIVATE_KEY }}
       OPERON_GITHUB_CLIENT_ID: ${{ secrets.OPERON_GITHUB_CLIENT_ID }}
       OPERON_GITHUB_CLIENT_SECRET: ${{ secrets.OPERON_GITHUB_CLIENT_SECRET }}
+      # Email through Resend (optional; without the key, email is only logged).
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
     steps:
       - name: Check out this repository and the app
         run: |
@@ -125,6 +129,11 @@ jobs:
           printf 'OPERON_GITHUB_APP_ID=%s\nOPERON_GITHUB_APP_SLUG=%s\nOPERON_GITHUB_APP_PRIVATE_KEY=%s\nGITHUB_CLIENT_ID=%s\nGITHUB_CLIENT_SECRET=%s\n' \
             "$OPERON_GITHUB_APP_ID" "$OPERON_GITHUB_APP_SLUG" "$KEY_B64" "$OPERON_GITHUB_CLIENT_ID" "$OPERON_GITHUB_CLIENT_SECRET" \
             | ssh vm "$SUDO install -d -m 0755 /etc/operon && $SUDO tee /etc/operon/github.env >/dev/null && $SUDO chmod 0640 /etc/operon/github.env && ($SUDO chgrp operon /etc/operon/github.env 2>/dev/null || true)"
+      - name: Pass the email settings to the VM
+        if: env.RESEND_API_KEY != '' && env.EMAIL_FROM != ''
+        run: |
+          printf 'RESEND_API_KEY=%s\nEMAIL_FROM=%s\nRESEND_WEBHOOK_SECRET=%s\n' "$RESEND_API_KEY" "$EMAIL_FROM" "$RESEND_WEBHOOK_SECRET" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/operon && $SUDO tee /etc/operon/email.env >/dev/null && $SUDO chmod 0640 /etc/operon/email.env && ($SUDO chgrp operon /etc/operon/email.env 2>/dev/null || true)"
       - name: Install or update on the VM
         run: |
           scp -q operon.tgz vm:/tmp/operon.tgz

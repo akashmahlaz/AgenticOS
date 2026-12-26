@@ -115,6 +115,7 @@ EnvironmentFile=/etc/operon/deploy.env
 # The GitHub App for the Connect GitHub button: aos's app on this VM, or
 # the one the deploy workflow passed.
 EnvironmentFile=-/etc/operon/github.env
+EnvironmentFile=-/etc/operon/email.env
 WorkingDirectory=$DATA
 ExecStart=$APP/server
 Restart=on-failure
