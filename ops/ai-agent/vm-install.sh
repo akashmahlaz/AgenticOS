@@ -118,6 +118,8 @@ EnvironmentFile=-/etc/operon/github.env
 EnvironmentFile=-/etc/operon/email.env
 WorkingDirectory=$DATA
 ExecStart=$APP/server
+# Let the server give each task its own cgroup with CPU and memory caps.
+Delegate=yes
 Restart=on-failure
 RestartSec=2
 # A stop waits up to 150 s for running replies to finish (the server exits
