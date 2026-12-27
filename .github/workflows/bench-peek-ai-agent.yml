@@ -1,0 +1,48 @@
+# Shows how the AI-Agent benchmarks on the preview VM are going: each
+# recent benchmark's attempts so far, read from its database.
+name: Benchmark progress (AI-Agent)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  peek:
+    runs-on: ubuntu-latest
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out this repository
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Set up SSH
+        run: bash ops/ai-agent/ssh-setup.sh
+      - name: Read progress
+        run: |
+          ssh vm "$SUDO bash -s" <<'SH' | tee -a "$GITHUB_STEP_SUMMARY"
+          set -a; . /etc/operon/operon.env; set +a
+          psql "$DATABASE_URL" -X -q -P pager=off <<'SQL'
+          select b.variant, b.status, b.model, b.created_at::timestamp(0),
+                 count(*) filter (where r.status = 'passed') passed,
+                 count(*) filter (where r.status in ('failed','error','timeout')) not_passed,
+                 count(*) filter (where r.status = 'running') running,
+                 count(*) filter (where r.status = 'waiting') waiting
+            from bench_runs b left join bench_results r on r.bench_id = b.id
+           group by b.id order by b.created_at desc limit 4;
+          select b.variant, r.task_id, r.status, r.duration_ms/1000 s, r.model_calls calls, r.tool_calls tools,
+                 r.prompt_tokens + r.completion_tokens tokens, r.cached_tokens cached, r.ttft_ms,
+                 left(regexp_replace(coalesce(nullif(r.error, ''), right(r.check_output, 160), ''), '\s+', ' ', 'g'), 160) why
+            from bench_results r join bench_runs b on b.id = r.bench_id
+           where b.id in (select id from bench_runs order by created_at desc limit 2) and r.status <> 'waiting'
+           order by b.variant, r.started_at;
+          SQL
+          SH
