@@ -1,0 +1,77 @@
+# Runs the AI-Agent coding benchmark on the preview VM with a provider saved
+# in the app, and writes the score to the run's summary. The running server
+# does the work; this only queues it and reads the score.
+name: Benchmark AI-Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Saved provider to use (its id, or part of its name or address)
+        default: chutes
+      model:
+        description: Model id, or - for the provider's default model
+        default: "-"
+      variant:
+        description: new (the agent now), baseline (as it was) or both
+        default: both
+      repeats:
+        description: Attempts per task (1 to 10)
+        default: "1"
+      tasks:
+        description: Comma-separated task ids; empty runs all of them
+        default: ""
+
+concurrency:
+  group: bench-ai-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      GH_TOKEN: ${{ github.token }}
+      IN_PROVIDER: ${{ inputs.provider }}
+      IN_MODEL: ${{ inputs.model }}
+      IN_VARIANT: ${{ inputs.variant }}
+      IN_REPEATS: ${{ inputs.repeats }}
+      IN_TASKS: ${{ inputs.tasks }}
+    steps:
+      - name: Check out this repository
+        run: |
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Set up SSH
+        run: bash ops/ai-agent/ssh-setup.sh
+      - name: Queue the benchmark
+        id: queue
+        run: |
+          args=$(printf '%q ' bench-queue "$IN_PROVIDER" "$IN_MODEL" "$IN_VARIANT" "$IN_REPEATS" "$IN_TASKS")
+          out=$(ssh vm "$SUDO bash -c 'set -a; . /etc/operon/operon.env; exec /opt/operon/server \"\$@\"' server $args")
+          echo "$out"
+          echo "ids=$(echo "$out" | awk '{print $1}' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - name: Wait for the score
+        env:
+          IDS: ${{ steps.queue.outputs.ids }}
+        run: |
+          args=$(printf '%q ' bench-report $IDS)
+          report() { ssh vm "$SUDO bash -c 'set -a; . /etc/operon/operon.env; exec /opt/operon/server \"\$@\"' server $args"; }
+          while :; do
+            sleep 60
+            set +e; out=$(report); code=$?; set -e
+            echo "$out" | grep -v '^  ' || true
+            [ "$code" = 3 ] || break
+          done
+          { echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "$out"
