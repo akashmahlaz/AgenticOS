@@ -80,6 +80,19 @@ jobs:
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
       RESEND_WEBHOOK_SECRET: ${{ secrets.RESEND_WEBHOOK_SECRET }}
+      # Connecting Vercel and Netlify without a key to copy.
+      VERCEL_INTEGRATION_SLUG: ${{ secrets.VERCEL_INTEGRATION_SLUG }}
+      VERCEL_CLIENT_ID: ${{ secrets.VERCEL_CLIENT_ID }}
+      VERCEL_CLIENT_SECRET: ${{ secrets.VERCEL_CLIENT_SECRET }}
+      NETLIFY_CLIENT_ID: ${{ secrets.NETLIFY_CLIENT_ID }}
+      NETLIFY_CLIENT_SECRET: ${{ secrets.NETLIFY_CLIENT_SECRET }}
+      # PayPal plans, extra hours and their webhook.
+      PAYPAL_CLIENT_ID: ${{ secrets.PAYPAL_CLIENT_ID }}
+      PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_CLIENT_SECRET }}
+      PAYPAL_ENV: ${{ secrets.PAYPAL_ENV }}
+      PAYPAL_WEBHOOK_ID: ${{ secrets.PAYPAL_WEBHOOK_ID }}
+      # Comma-separated accounts that always get the console.
+      OPERON_ADMIN_EMAILS: ${{ secrets.OPERON_ADMIN_EMAILS }}
     steps:
       - name: Check out this repository and the app
         run: |
@@ -134,6 +147,13 @@ jobs:
         run: |
           printf 'RESEND_API_KEY=%s\nEMAIL_FROM=%s\nRESEND_WEBHOOK_SECRET=%s\n' "$RESEND_API_KEY" "$EMAIL_FROM" "$RESEND_WEBHOOK_SECRET" \
             | ssh vm "$SUDO install -d -m 0755 /etc/operon && $SUDO tee /etc/operon/email.env >/dev/null && $SUDO chmod 0640 /etc/operon/email.env && ($SUDO chgrp operon /etc/operon/email.env 2>/dev/null || true)"
+      - name: Pass the integration settings to the VM
+        if: env.VERCEL_CLIENT_ID != '' || env.NETLIFY_CLIENT_ID != '' || env.PAYPAL_CLIENT_ID != ''
+        run: |
+          printf 'VERCEL_INTEGRATION_SLUG=%s\nVERCEL_CLIENT_ID=%s\nVERCEL_CLIENT_SECRET=%s\nNETLIFY_CLIENT_ID=%s\nNETLIFY_CLIENT_SECRET=%s\nPAYPAL_CLIENT_ID=%s\nPAYPAL_CLIENT_SECRET=%s\nPAYPAL_ENV=%s\nPAYPAL_WEBHOOK_ID=%s\nOPERON_ADMIN_EMAILS=%s\n' \
+            "$VERCEL_INTEGRATION_SLUG" "$VERCEL_CLIENT_ID" "$VERCEL_CLIENT_SECRET" "$NETLIFY_CLIENT_ID" "$NETLIFY_CLIENT_SECRET" \
+            "$PAYPAL_CLIENT_ID" "$PAYPAL_CLIENT_SECRET" "$PAYPAL_ENV" "$PAYPAL_WEBHOOK_ID" "$OPERON_ADMIN_EMAILS" \
+            | ssh vm "$SUDO install -d -m 0755 /etc/operon && $SUDO tee /etc/operon/integrations.env >/dev/null && $SUDO chmod 0640 /etc/operon/integrations.env && ($SUDO chgrp operon /etc/operon/integrations.env 2>/dev/null || true)"
       - name: Install or update on the VM
         run: |
           scp -q operon.tgz vm:/tmp/operon.tgz

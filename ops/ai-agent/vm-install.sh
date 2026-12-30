@@ -116,6 +116,7 @@ EnvironmentFile=/etc/operon/deploy.env
 # the one the deploy workflow passed.
 EnvironmentFile=-/etc/operon/github.env
 EnvironmentFile=-/etc/operon/email.env
+EnvironmentFile=-/etc/operon/integrations.env
 WorkingDirectory=$DATA
 ExecStart=$APP/server
 # Let the server give each task its own cgroup with CPU and memory caps.
