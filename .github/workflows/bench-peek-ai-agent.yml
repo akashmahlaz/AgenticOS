@@ -29,7 +29,7 @@ jobs:
       - name: Read progress
         run: |
           ssh vm "$SUDO bash -s" <<'SH' | tee -a "$GITHUB_STEP_SUMMARY"
-          set -a; . /etc/operon/operon.env; set +a
+          set -a; . /etc/lovecode/lovecode.env; set +a
           psql "$DATABASE_URL" -X -q -P pager=off <<'SQL'
           select b.variant, b.status, b.model, b.created_at::timestamp(0),
                  count(*) filter (where r.status = 'passed') passed,
